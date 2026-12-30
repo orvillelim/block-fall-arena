@@ -1,5 +1,5 @@
 import { MAX_NAME_LENGTH } from '../../../shared/src/protocol';
-import { generateUsername, loadUsername, parseUsername, saveUsername } from '../services/username';
+import { generateUsername, loadUsername, parseUsername, saveUsername } from '../util';
 
 /** An editable name that saves itself, with a button for a new random one. */
 export function createUsernameField(): HTMLElement {

@@ -2,14 +2,13 @@ import '@fontsource-variable/fredoka';
 import './ui/theme.css';
 import { DISPLAY_NAME } from './config';
 import { createRoom } from './services/api';
-import { parseRoomId, roomParam, roomUrl } from './services/room';
 import { loadSeat, RoomSession } from './services/roomSession';
-import { loadUsername } from './services/username';
 import { showGame } from './ui/gameScreen';
 import { showJoin } from './ui/joinScreen';
 import { showLobby } from './ui/lobbyScreen';
 import { showMenu } from './ui/menuScreen';
 import type { Screen } from './ui/screen';
+import { loadUsername, parseRoomId, roomParam, roomUrl } from './util';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 let screen: Screen = {};

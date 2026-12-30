@@ -1,5 +1,5 @@
 import type { Player } from '../../../shared/src/room-state';
-import { roomUrl } from '../services/room';
+import { roomUrl } from '../util';
 import type { RoomSession } from '../services/roomSession';
 import { createBackdrop } from './backdrop';
 import { setColorLetters } from './colorLetters';

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MAX_NAME_LENGTH } from '../../shared/src/protocol';
-import { generateUsername, loadUsername, parseUsername, saveUsername } from '../src/services/username';
+import { generateUsername, loadUsername, parseUsername, saveUsername } from '../src/util';
 
 afterEach(() => vi.unstubAllGlobals());
 

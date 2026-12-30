@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRoomId } from '../../shared/src/room-id';
-import { parseRoomId, roomParam, roomUrl } from '../src/services/room';
+import { parseRoomId, roomParam, roomUrl } from '../src/util';
 import { FakeSocket } from './helpers/fakeSocket';
 
 const SITE = 'http://localhost:3000/';

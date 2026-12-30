@@ -1,6 +1,6 @@
 import { DISPLAY_NAME } from '../config';
 import { ROOM_ID_LENGTH } from '../../../shared/src/room-id';
-import { parseRoomId } from '../services/room';
+import { parseRoomId } from '../util';
 import { createBackdrop } from './backdrop';
 import { setColorLetters } from './colorLetters';
 import { createUsernameField } from './usernameField';
