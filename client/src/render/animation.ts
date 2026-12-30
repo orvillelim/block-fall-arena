@@ -2,6 +2,7 @@
  * Visual effects for a board, driven by game events. Effects only change how the
  * board is drawn; the game state has always moved on already.
  */
+import { settings } from '../config';
 import type { Game } from '../game/main';
 import type { Grid } from '../game/grid';
 import { pieceCells, type ShapeName } from '../game/shapes';
@@ -18,6 +19,9 @@ const BOUNCE_DEPTH = 0.45;
 
 export const prefersReducedMotion = (): boolean =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** How long an animation should take at the current animation speed. */
+export const animationMs = (normalMs: number): number => normalMs / settings.animationSpeed;
 
 export interface ClearingCell {
   x: number;
@@ -81,7 +85,8 @@ export class BoardAnimation {
     ];
   }
 
-  advance(elapsedMs: number): void {
+  advance(realMs: number): void {
+    const elapsedMs = realMs * settings.animationSpeed;
     const glide = Math.exp(-elapsedMs / GLIDE_MS);
     this.pieceOffset.x *= glide;
     this.pieceOffset.y *= glide;
