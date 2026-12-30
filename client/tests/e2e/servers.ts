@@ -1,11 +1,19 @@
-/** Runs the Worker with the built page, as it will be deployed. On a port that doesn't clash with `npm run dev:server`. */
+/** Runs the Worker with the built page, as it will be deployed. */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const PORT = 8799;
+/** A free port, so runs from two checkouts at once don't use each other's server. */
+const PORT = await new Promise<number>((resolve, reject) => {
+  const server = createServer().once('error', reject);
+  server.listen(0, () => {
+    const { port } = server.address() as AddressInfo;
+    server.close(() => resolve(port));
+  });
+});
 export const SITE = `http://localhost:${PORT}/`;
 
 const folder = (path: string) => fileURLToPath(new URL(path, import.meta.url));
