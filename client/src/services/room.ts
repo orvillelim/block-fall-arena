@@ -1,26 +1,15 @@
-/** Room IDs and invite links. The server will take over creating rooms later. */
-export const ROOM_ID_LENGTH = 6;
+/** Room IDs and invite links. The server creates the rooms. */
+import { isRoomId } from '../../../shared/src/room-id';
 
-/** I, L and O are left out because they are easy to misread. */
-const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
 const ROOM_PARAM = 'room';
-
-export function createRoomId(): string {
-  // Bytes past the last full multiple would make some letters more likely.
-  const limit = 256 - (256 % LETTERS.length);
-  let id = '';
-  while (id.length < ROOM_ID_LENGTH) {
-    const [byte] = crypto.getRandomValues(new Uint8Array(1));
-    if (byte < limit) id += LETTERS[byte % LETTERS.length];
-  }
-  return id;
-}
 
 /** Returns the room ID in capitals, or null if the text isn't one. */
 export function parseRoomId(text: string): string | null {
-  // Checked before capitalising, because "ß" would turn into the two letters "SS".
   const id = text.trim();
-  return /^[A-Za-z]{6}$/.test(id) ? id.toUpperCase() : null;
+  // Only plain letters, because capitalising "ß" would turn it into the two letters "SS".
+  if (!/^[A-Za-z]*$/.test(id)) return null;
+  const capitals = id.toUpperCase();
+  return isRoomId(capitals) ? capitals : null;
 }
 
 /** The raw room value in a page address, or null if there isn't one. */

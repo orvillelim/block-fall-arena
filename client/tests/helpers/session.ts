@@ -1,0 +1,62 @@
+import type { IncomingPayload } from '../../../shared/src/protocol';
+import type { GameRoomState, Player, Shape } from '../../../shared/src/room-state';
+import { OnlineMatch } from '../../src/services/onlineMatch';
+import type { MatchView } from '../../src/ui/matchText';
+import { shapesFrom } from './game';
+
+export const player = (name: string, more: Partial<Player> = {}): Player => ({
+  name,
+  score: 0,
+  ready: false,
+  connection: 'connected',
+  ...more,
+});
+
+const SHAPES: Shape[] = Array.from({ length: 60 }, (_, index) => shapesFrom('O')(index));
+
+/** A room state with both players in it. The player under test is player1. */
+export function roomState(more: Partial<GameRoomState> = {}): GameRoomState {
+  return {
+    type: 'game_room_state',
+    version: 1,
+    revision: 1,
+    roomId: 'ABCDEF',
+    matchId: 'm1',
+    status: 'playing',
+    players: { player1: player('Ana'), player2: player('Ben') },
+    nextShapes: { startIndex: 0, queue: SHAPES },
+    winner: null,
+    reason: null,
+    startsInMs: more.status === undefined || more.status === 'playing' ? 0 : null,
+    reconnectWithinMs: null,
+    ...more,
+  };
+}
+
+export const enemyPayload = (seq: number, more: Partial<IncomingPayload> = {}): IncomingPayload => ({
+  type: 'session_payload',
+  matchId: 'm1',
+  seq,
+  enemyScore: seq * 100,
+  enemyClearedLines: 0,
+  enemyBoard: '.'.repeat(200),
+  ...more,
+});
+
+/** What the game screen needs, without a connection. */
+export function matchView(more: Partial<GameRoomState>): MatchView & { ready(): void } {
+  const state = roomState(more);
+  const match = new OnlineMatch({ matchId: 'm1', shapeAt: shapesFrom('O'), send() {}, save() {} });
+  return {
+    state,
+    match,
+    me: state.players.player1,
+    enemy: state.players.player2,
+    online: true,
+    startsAt: performance.now() + (state.startsInMs ?? 0),
+    reconnectBy: performance.now() + (state.reconnectWithinMs ?? 0),
+    isPlaying: false,
+    hasWon: state.winner && state.winner === 'player1',
+    ready() {},
+  };
+}

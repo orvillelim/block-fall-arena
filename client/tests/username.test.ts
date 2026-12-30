@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateUsername, loadUsername, MAX_USERNAME_LENGTH, parseUsername, saveUsername } from '../src/services/username';
+import { MAX_NAME_LENGTH } from '../../shared/src/protocol';
+import { generateUsername, loadUsername, parseUsername, saveUsername } from '../src/services/username';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -14,7 +15,7 @@ describe('username', () => {
   it('tidies spaces and rejects empty or long names', () => {
     expect(parseUsername('  Ana   B ')).toBe('Ana B');
     expect(parseUsername('   ')).toBeNull();
-    expect(parseUsername('x'.repeat(MAX_USERNAME_LENGTH + 1))).toBeNull();
+    expect(parseUsername('x'.repeat(MAX_NAME_LENGTH + 1))).toBeNull();
   });
 
   it('keeps the same name between visits', () => {

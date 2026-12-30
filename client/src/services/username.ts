@@ -1,5 +1,5 @@
 /** The player's name, kept in this browser. */
-export const MAX_USERNAME_LENGTH = 16;
+import { MAX_NAME_LENGTH } from '../../../shared/src/protocol';
 
 const STORAGE_KEY = 'arena.username';
 const FIRST = ['Jolly', 'Happy', 'Sunny', 'Lucky', 'Zippy', 'Bouncy', 'Cosmic', 'Mighty', 'Snazzy', 'Peppy', 'Breezy', 'Dizzy'];
@@ -14,7 +14,7 @@ export function generateUsername(): string {
 /** Returns the tidied name, or null if it is empty or too long. */
 export function parseUsername(text: string): string | null {
   const name = text.trim().replace(/\s+/g, ' ');
-  return name.length >= 1 && name.length <= MAX_USERNAME_LENGTH ? name : null;
+  return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
 }
 
 /** The saved name. The first visit generates and saves one. */
