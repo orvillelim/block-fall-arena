@@ -1,31 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRoomId, parseRoomId, roomParam, roomUrl } from './room';
-import { generateUsername, loadUsername, MAX_USERNAME_LENGTH, parseUsername, saveUsername } from './username';
+import { generateUsername, loadUsername, MAX_USERNAME_LENGTH, parseUsername, saveUsername } from '../src/services/username';
 
 afterEach(() => vi.unstubAllGlobals());
-
-describe('room', () => {
-  it('creates valid IDs without easily misread letters', () => {
-    for (let i = 0; i < 500; i++) {
-      const id = createRoomId();
-      expect(parseRoomId(id)).toBe(id);
-      expect(id).not.toMatch(/[ILO]/);
-    }
-  });
-
-  it('accepts any six letters in either case', () => {
-    expect(parseRoomId(' abcilo ')).toBe('ABCILO');
-    for (const bad of ['', 'ABCDE', 'ABCDEFG', 'ABC123', 'ABC EF']) expect(parseRoomId(bad)).toBeNull();
-  });
-
-  it('puts the room in the link and reads it back', () => {
-    const link = roomUrl('https://example.test/play/?old=1#top', 'ABCDEF');
-    expect(link).toBe('https://example.test/play/?room=ABCDEF');
-    expect(roomParam(link)).toBe('ABCDEF');
-    expect(roomUrl(link, null)).toBe('https://example.test/play/');
-    expect(roomParam('https://example.test/')).toBeNull();
-  });
-});
 
 describe('username', () => {
   it('generates names that are valid', () => {

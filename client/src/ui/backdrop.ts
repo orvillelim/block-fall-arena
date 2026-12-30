@@ -1,4 +1,5 @@
 import { shapeCells, SHAPE_NAMES } from '../game/shapes';
+import { animationMs } from '../render/animation';
 import { PIECE_COLORS } from '../render/style';
 
 /** Outlined pieces drifting down behind the menu and lobby. */
@@ -10,7 +11,7 @@ export function createBackdrop(): HTMLElement {
   const count = SHAPE_NAMES.length * 2;
   for (let i = 0; i < count; i++) {
     const shape = SHAPE_NAMES[i % SHAPE_NAMES.length];
-    const duration = 18 + ((i * 7) % 13);
+    const duration = animationMs(18 + ((i * 7) % 13));
     const piece = document.createElement('div');
     piece.className = 'backdrop-piece';
     piece.style.setProperty('--piece-color', PIECE_COLORS[shape]);

@@ -1,6 +1,6 @@
 import { Game } from '../game/main';
 import { listenToKeyboard } from '../input/keyboard';
-import { BoardAnimation, prefersReducedMotion } from '../render/animation';
+import { animationMs, BoardAnimation, prefersReducedMotion } from '../render/animation';
 import { BoardView } from '../render/boardView';
 import type { Opponent } from '../services/opponent';
 import { showResult } from './resultOverlay';
@@ -68,7 +68,7 @@ export function showGame(root: HTMLElement, options: GameScreenOptions): () => v
     scoreText.textContent = formatScore(score);
     if (!reducedMotion) {
       scoreText.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], {
-        duration: 260,
+        duration: animationMs(260),
         easing: 'ease-out',
       });
     }
@@ -88,7 +88,7 @@ export function showGame(root: HTMLElement, options: GameScreenOptions): () => v
     countdown.textContent = String(value);
     if (!reducedMotion) {
       countdown.animate([{ transform: 'scale(1.5)', opacity: 0 }, { transform: 'scale(1)', opacity: 1 }], {
-        duration: 220,
+        duration: animationMs(220),
         easing: 'ease-out',
       });
     }

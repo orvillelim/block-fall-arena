@@ -18,8 +18,9 @@ export function createRoomId(): string {
 
 /** Returns the room ID in capitals, or null if the text isn't one. */
 export function parseRoomId(text: string): string | null {
-  const id = text.trim().toUpperCase();
-  return /^[A-Z]{6}$/.test(id) ? id : null;
+  // Checked before capitalising, because "ß" would turn into the two letters "SS".
+  const id = text.trim();
+  return /^[A-Za-z]{6}$/.test(id) ? id.toUpperCase() : null;
 }
 
 /** The raw room value in a page address, or null if there isn't one. */
