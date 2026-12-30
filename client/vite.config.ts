@@ -20,7 +20,15 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['tests/**/*.test.ts'],
-          exclude: ['tests/**/*.browser.test.ts'],
+          exclude: ['tests/**/*.browser.test.ts', 'tests/e2e/**'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // Two browsers and the real game server. Starts everything itself.
+          name: 'e2e',
+          include: ['tests/e2e/**/*.e2e.test.ts'],
         },
       },
       {
