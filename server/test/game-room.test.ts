@@ -24,6 +24,23 @@ describe('joining', () => {
     expect(await three.closed()).toBe(4003);
   });
 
+  it('takes a new player after a match, once a seat is empty', async () => {
+    const { roomId, one, two, matchId } = await startMatch();
+    one.send({ type: 'topped_out', matchId, seq: 0 });
+    await two.state('finished');
+    one.close();
+    await two.state('finished', ({ players }) => players.player1!.connection === 'disconnected');
+    await advance(roomId, 31_000);
+    await alarm(roomId);
+    await two.state('finished', ({ players }) => players.player1 === null);
+
+    const three = await TestClient.join(roomId, { name: 'Three' });
+    expect(three.joined.playerId).toBe('player1');
+    const state = await two.state('ready');
+    expect(state).toMatchObject({ matchId: null, winner: null, players: { player1: { name: 'Three' } } });
+    expect(state.players.player2).toMatchObject({ ready: false, score: 0 });
+  });
+
   it('refuses a room that was never created, without saving anything', async () => {
     const client = await TestClient.open('ZZZZZZ');
     expect((await client.next('error')).code).toBe('room_not_found');

@@ -1,10 +1,11 @@
 import '@fontsource-variable/fredoka';
 import './ui/theme.css';
 import { DISPLAY_NAME } from './config';
-import { createRoom } from './services/api';
-import { loadSeat, RoomSession } from './services/roomSession';
+import { checkRoom, createRoom } from './services/api';
+import { claimSeat, deleteOldSeats, RoomSession, type ClaimedSeat } from './services/roomSession';
 import { showGame } from './ui/gameScreen';
 import { showJoin } from './ui/joinScreen';
+import { showLoading } from './ui/loadingScreen';
 import { showLobby } from './ui/lobbyScreen';
 import { showMenu } from './ui/menuScreen';
 import type { Screen } from './ui/screen';
@@ -26,12 +27,37 @@ function showFromAddress(): void {
   const roomId = param === null ? null : parseRoomId(param);
   if (!roomId) {
     goToMenu(param === null ? undefined : 'That invite link has a room ID that isn’t valid.');
-  } else if (loadSeat(roomId)) {
-    // The page was reloaded, so take the same seat back.
-    enterRoom(roomId);
   } else {
-    show(() => showJoin(root, { roomId, onJoin: () => enterRoom(roomId), onBack: () => visit(null) }));
+    void openLink(roomId);
   }
+}
+
+async function openLink(roomId: string): Promise<void> {
+  const onBack = () => visit(null);
+  show(() => showLoading(root, { roomId, getText: () => 'Looking for room…', onCancel: onBack }));
+  const loading = screen;
+  try {
+    await findPlace(roomId, (seat) => {
+      // Someone coming back has a name already.
+      if (seat) enterRoom(roomId, seat);
+      else show(() => showJoin(root, { roomId, onJoin: () => enterRoom(roomId, null), onBack }));
+    });
+  } catch (problem) {
+    if (screen === loading) goToMenu((problem as Error).message);
+  }
+}
+
+/**
+ * Looks for the player's own seat, then for an empty one. Throws an error if there is neither.
+ * `onFound` isn't called if the player has gone somewhere else in the meantime.
+ */
+async function findPlace(roomId: string, onFound: (seat: ClaimedSeat | null) => void): Promise<void> {
+  const from = screen;
+  const seat = await claimSeat(roomId);
+  // The player's own seat can be what makes the room full.
+  if (!seat && screen === from) await checkRoom(roomId);
+  if (screen === from) onFound(seat);
+  else seat?.hold.release();
 }
 
 function goToMenu(error?: string): void {
@@ -45,12 +71,13 @@ function goToMenu(error?: string): void {
         // The player may have gone somewhere else while waiting.
         if (screen !== menu) return;
         visit(roomId);
-        enterRoom(roomId);
+        enterRoom(roomId, null);
       },
-      onJoin(roomId) {
-        visit(roomId);
-        enterRoom(roomId);
-      },
+      onJoin: (roomId) =>
+        findPlace(roomId, (seat) => {
+          visit(roomId);
+          enterRoom(roomId, seat);
+        }),
     }),
   );
 }
@@ -66,43 +93,49 @@ function leaveRoom(): void {
 }
 
 /** Joins the room. From here on, the room's state decides which screen is open. */
-function enterRoom(roomId: string): void {
+function enterRoom(roomId: string, seat: ClaimedSeat | null): void {
   let shown = '';
   const onLeave = () => {
     leaveRoom();
     visit(null);
   };
+  const getText = () => (current.isReconnecting ? 'Can’t reach the room. Reconnecting…' : 'Entering room…');
+  const open = (name: string): Screen => {
+    if (name === 'loading') return showLoading(root, { roomId, getText, onCancel: onLeave });
+    if (name === 'lobby') return showLobby(root, { roomId, session: current, onLeave });
+    return showGame(root, { session: current, onLeave });
+  };
+  const update = () => {
+    const wanted = screenFor(current);
+    if (wanted === shown) {
+      screen.update?.();
+      return;
+    }
+    shown = wanted;
+    show(() => open(wanted));
+  };
   const current = new RoomSession({
     roomId,
     name: loadUsername(),
-    onChange() {
-      const wanted = isGameShown(current) ? `game ${current.match!.matchId}` : 'lobby';
-      if (wanted === shown) {
-        screen.update?.();
-        return;
-      }
-      shown = wanted;
-      show(() =>
-        wanted === 'lobby'
-          ? showLobby(root, { roomId, session: current, onLeave })
-          : showGame(root, { session: current, onLeave }),
-      );
-    },
+    seat,
+    onChange: update,
     onEnd(reason) {
       session = null;
       goToMenu(reason);
     },
   });
   session = current;
-  shown = 'lobby';
-  show(() => showLobby(root, { roomId, session: current, onLeave }));
+  update();
 }
 
-function isGameShown({ state, match }: RoomSession): boolean {
+function screenFor({ state, match }: RoomSession): string {
+  if (!state) return 'loading';
   // A room can also fail before its first match. The lobby deals with that.
-  return match !== null && state !== null && state.status !== 'waiting' && state.status !== 'ready';
+  const isGame = match !== null && state.status !== 'waiting' && state.status !== 'ready';
+  return isGame ? `game ${match.matchId}` : 'lobby';
 }
 
+deleteOldSeats();
 document.title = DISPLAY_NAME;
 window.addEventListener('popstate', () => {
   leaveRoom();

@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRoomId } from '../../shared/src/room-id';
 import { parseRoomId, roomParam, roomUrl } from '../src/util';
+import { FakeLocks } from './helpers/fakeLocks';
 import { FakeSocket } from './helpers/fakeSocket';
+import { player, roomState } from './helpers/session';
 
 const SITE = 'http://localhost:3000/';
 
@@ -43,23 +45,45 @@ function join(text: string): void {
   find('.menu form').dispatchEvent(new Event('submit', { cancelable: true }));
 }
 
-/** Clicks Create and waits for the server's answer. */
+const submit = () => find('form').dispatchEvent(new Event('submit', { cancelable: true }));
+const sees = (selector: string) => vi.waitFor(() => expect(find(selector)).not.toBeNull());
+
+/** The server gives the player a seat in an empty room. */
+function seat(): void {
+  FakeSocket.last.open();
+  FakeSocket.last.receive({ type: 'joined', playerId: 'player1', token: 'secret', lastSeq: 0 });
+  const players = { player1: player('Ana'), player2: null };
+  FakeSocket.last.receive(roomState({ status: 'waiting', matchId: null, players }));
+}
+
+/** Clicks Create and waits for the lobby. */
 async function create(): Promise<string> {
   find('.create').click();
-  await vi.waitFor(() => expect(roomShown()).not.toBeNull());
+  await sees('.loading');
+  seat();
+  await sees('.lobby');
   return roomShown()!;
 }
 
+/** Another browser has nothing saved. */
+function useNewBrowser(): void {
+  localStorage.clear();
+  sessionStorage.clear();
+  vi.stubGlobal('navigator', { clipboard: { writeText: copyLink }, locks: new FakeLocks() });
+  FakeSocket.all = [];
+}
+
 let answer: () => Promise<Response>;
+/** What the server says about a room before it is opened. */
+let roomAnswer: () => Promise<Response>;
 let copyLink: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
 beforeEach(() => {
   copyLink = vi.fn(async () => {});
-  vi.stubGlobal('navigator', { clipboard: { writeText: copyLink } });
+  useNewBrowser();
   vi.stubGlobal('WebSocket', FakeSocket);
   answer = async () => Response.json({ roomId: createRoomId() }, { status: 201 });
-  vi.stubGlobal('fetch', () => answer());
-  sessionStorage.clear();
-  FakeSocket.all = [];
+  roomAnswer = async () => Response.json({ roomId: 'ABCDEF' });
+  vi.stubGlobal('fetch', (path: string) => (path === '/api/rooms' ? answer() : roomAnswer()));
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -111,7 +135,9 @@ describe('creating a room', () => {
   it('shows the link to copy by hand when copying is blocked', async () => {
     copyLink.mockRejectedValue(new Error('blocked'));
     await openApp(`${SITE}?room=ABCDEF`);
-    find('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    await sees('.join');
+    submit();
+    seat();
     const field = find<HTMLInputElement>('.invite-link');
     expect(field.hidden).toBe(true);
     find('.invite-button').click();
@@ -130,7 +156,6 @@ describe('creating a room', () => {
   it('gives up the seat when the player uses the Back button', async () => {
     await openApp();
     await create();
-    FakeSocket.last.open();
     history.replaceState(null, '', SITE);
     window.dispatchEvent(new PopStateEvent('popstate'));
     expect(FakeSocket.last.sentOf('leave')).toHaveLength(1);
@@ -158,19 +183,23 @@ describe('matching a room ID', () => {
     const id = await create();
     const link = location.href;
 
-    // A friend's browser has no seat saved. They get to pick a name before joining.
-    sessionStorage.clear();
-    FakeSocket.all = [];
+    // A friend gets to pick a name before joining.
+    useNewBrowser();
     await openApp(link);
+    await sees('.join');
     expect(roomShown()).toBe(id);
     expect(find('#username')).not.toBeNull();
     expect(FakeSocket.all).toHaveLength(0);
-    find('form').dispatchEvent(new Event('submit', { cancelable: true }));
-    expect(find('.lobby')).not.toBeNull();
+    submit();
     expect(FakeSocket.all).toHaveLength(1);
+    expect(find('.loading')).not.toBeNull();
+    seat();
+    expect(find('.lobby')).not.toBeNull();
 
+    useNewBrowser();
     await openApp();
     join(id.toLowerCase());
+    await sees('.loading');
     expect(roomShown()).toBe(id);
     expect(location.href).toBe(link);
   });
@@ -207,5 +236,88 @@ describe('matching a room ID', () => {
     expect(roomShown()).toBeNull();
     expect(error()).toContain('invite link');
     expect(location.href).toBe(SITE);
+  });
+});
+
+describe('opening a room', () => {
+  const LINK = `${SITE}?room=ABCDEF`;
+  const refuse = (status: number, code?: string) => async () => Response.json({ error: code }, { status });
+  const PROBLEMS = [
+    ['the room doesn’t exist', refuse(404, 'room_not_found'), 'doesn’t exist'],
+    ['the room is full', refuse(409, 'room_full'), 'full'],
+    ['the room has stopped working', refuse(409, 'room_unavailable'), 'stopped working'],
+    ['there were too many tries', refuse(429), 'in a minute'],
+    ['the server fails', async () => new Response('oops', { status: 503 }), 'Try again'],
+    ['there is no connection', () => Promise.reject(new TypeError('failed')), 'Can’t reach'],
+  ] as const;
+
+  it.each(PROBLEMS)('goes from an invite link to the menu when %s', async (_reason, failure, text) => {
+    let shown: string | null = null;
+    roomAnswer = () => {
+      shown = find('.loading [role=status]').textContent;
+      return failure();
+    };
+    await openApp(LINK);
+    await sees('.menu');
+    expect(shown).toBe('Looking for room…');
+    expect(error()).toContain(text);
+    expect(location.href).toBe(SITE);
+    expect(FakeSocket.all).toHaveLength(0);
+  });
+
+  it.each(PROBLEMS)('stays on the menu when %s, and can be tried again', async (_reason, failure, text) => {
+    await openApp();
+    const menu = find('.menu');
+    const button = find<HTMLButtonElement>('.menu [type=submit]');
+    roomAnswer = failure;
+    join('ABCDEF');
+    expect([button.textContent, button.disabled]).toEqual(['Checking…', true]);
+    await vi.waitFor(() => expect(error()).toContain(text));
+    await vi.waitFor(() => expect([button.textContent, button.disabled]).toEqual(['Join', false]));
+    expect(find('.menu')).toBe(menu);
+    expect(location.href).toBe(SITE);
+    expect(FakeSocket.all).toHaveLength(0);
+  });
+
+  it('ignores the answer once the player has cancelled', async () => {
+    let reply!: (response: Response) => void;
+    const answered = new Promise<Response>((resolve) => (reply = resolve));
+    const asked = vi.fn(() => answered);
+    roomAnswer = asked;
+    await openApp(LINK);
+    await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    find('.cancel').click();
+    reply(await refuse(404, 'room_not_found')());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(find('.menu')).not.toBeNull();
+    expect(error()).toBe('');
+  });
+
+  it('takes the player back to their seat after the tab was closed, even if the room is full', async () => {
+    await openApp();
+    await create();
+    const link = location.href;
+    sessionStorage.clear();
+    const { locks } = navigator as unknown as { locks: FakeLocks };
+    await vi.waitFor(() => expect(locks.names).toHaveLength(1));
+    locks.closeTab(...locks.names);
+    roomAnswer = refuse(409, 'room_full');
+    FakeSocket.all = [];
+    await openApp(link);
+    await vi.waitFor(() => expect(FakeSocket.all).toHaveLength(1));
+    FakeSocket.last.open();
+    expect(FakeSocket.last.sent[0]).toMatchObject({ type: 'join', token: 'secret' });
+    expect(find('.lobby')).toBeNull();
+  });
+
+  it('says so when the connection is lost before the room opens', async () => {
+    await openApp(LINK);
+    await sees('.join');
+    submit();
+    expect(find('.loading [role=status]').textContent).toBe('Entering room…');
+    FakeSocket.last.drop();
+    expect(find('.loading [role=status]').textContent).toContain('Reconnecting');
+    find('.cancel').click();
+    expect(find('.menu')).not.toBeNull();
   });
 });

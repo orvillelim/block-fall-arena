@@ -86,6 +86,15 @@ export class GameRoom extends DurableObject<Env> {
     return true;
   }
 
+  /** Why a new player can't join, or null if they can. */
+  refusal(): ErrorCode | null {
+    if (!this.record) return 'room_not_found';
+    const { state } = this.record;
+    if (state.reason === 'restore_failed') return 'room_unavailable';
+    const isFull = PLAYER_IDS.every((id) => state.players[id] !== null);
+    return isFull || this.inMatch() ? 'room_full' : null;
+  }
+
   override fetch(_request: Request): Response {
     const { 0: client, 1: server } = new WebSocketPair();
     this.closeIdleConnections();
@@ -172,10 +181,12 @@ export class GameRoom extends DurableObject<Env> {
     const returning = PLAYER_IDS.find((id) => givenHash !== null && record.tokenHashes[id] === givenHash);
     if (returning) return this.rejoin(ws, returning, message);
 
+    const refusal = this.refusal();
+    if (refusal) return this.reject(ws, refusal, CLOSE.roomFull);
+    // After a match, whoever stayed goes back to the lobby with the new player.
+    this.backToWaiting();
     const { state } = record;
-    if (state.reason === 'restore_failed') return this.reject(ws, 'room_unavailable', CLOSE.roomFull);
-    const free = PLAYER_IDS.find((id) => state.players[id] === null);
-    if (state.status !== 'waiting' || !free) return this.reject(ws, 'room_full', CLOSE.roomFull);
+    const free = PLAYER_IDS.find((id) => state.players[id] === null)!;
 
     state.players[free] = { name: message.name, score: 0, ready: false, connection: 'connected' };
     record.tokenHashes[free] = tokenHash;

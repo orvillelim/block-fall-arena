@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GameRoomState } from '../../shared/src/room-state';
+import type { GameRoomState, PlayerId } from '../../shared/src/room-state';
 import { FALL_MS } from '../src/game/constants';
-import { loadSeat, RoomSession } from '../src/services/roomSession';
+import { claimSeat, deleteOldSeats, loadSeat, RoomSession, type ClaimedSeat } from '../src/services/roomSession';
+import { FakeLocks } from './helpers/fakeLocks';
 import { FakeSocket } from './helpers/fakeSocket';
 import { press } from './helpers/game';
 import { enemyPayload, player, roomState } from './helpers/session';
@@ -11,18 +12,26 @@ const ROOM = 'ABCDEF';
 const onEnd = vi.fn();
 let sessions: RoomSession[] = [];
 let revision = 0;
+let locks: FakeLocks;
 
-function openSession(): RoomSession {
-  const session = new RoomSession({ roomId: ROOM, name: 'Ana', onChange() {}, onEnd });
+const savedSeat = () => loadSeat(ROOM, 'player1');
+
+function openSession(seat: ClaimedSeat | null = null, name = 'Ana'): RoomSession {
+  const session = new RoomSession({ roomId: ROOM, name, seat, onChange() {}, onEnd });
   sessions.push(session);
   return session;
 }
 
 /** Lets the session join, then sends it the room's state. */
-function serve({ lastSeq = 0, token = 'secret', ...state }: Partial<GameRoomState> & { lastSeq?: number; token?: string } = {}) {
+function serve({
+  lastSeq = 0,
+  token = 'secret',
+  playerId = 'player1',
+  ...state
+}: Partial<GameRoomState> & { lastSeq?: number; token?: string; playerId?: PlayerId } = {}) {
   const socket = FakeSocket.last;
   socket.open();
-  socket.receive({ type: 'joined', playerId: 'player1', token, lastSeq });
+  socket.receive({ type: 'joined', playerId, token, lastSeq });
   tell(state);
   return socket;
 }
@@ -48,9 +57,10 @@ function reconnect(session: RoomSession): void {
 }
 
 /** The page goes away without a word, and a new one opens. */
-function reload(): RoomSession {
+async function reload(): Promise<RoomSession> {
   FakeSocket.last.readyState = 3;
-  return openSession();
+  locks.closeTab(...locks.names);
+  return openSession(await claimSeat(ROOM));
 }
 
 function setHidden(hidden: boolean): void {
@@ -62,7 +72,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', FakeSocket);
   FakeSocket.all = [];
+  locks = new FakeLocks();
+  Object.defineProperty(navigator, 'locks', { configurable: true, value: locks });
   sessionStorage.clear();
+  localStorage.clear();
   onEnd.mockReset();
   revision = 0;
 });
@@ -113,14 +126,14 @@ describe('joining', () => {
     openSession();
     serve({ status: 'closed', matchId: null, reason: 'expired' }).drop(1000);
     expect(onEnd).toHaveBeenLastCalledWith(expect.stringContaining('10 minutes'));
-    expect(loadSeat(ROOM)).toBeNull();
+    expect(savedSeat()).toBeNull();
   });
 
   it('says goodbye when leaving, and forgets the seat', () => {
     const session = startPlaying();
     session.leave();
     expect(FakeSocket.last.sentOf('leave')).toHaveLength(1);
-    expect(loadSeat(ROOM)).toBeNull();
+    expect(savedSeat()).toBeNull();
     vi.advanceTimersByTime(60_000);
     expect(FakeSocket.all).toHaveLength(1);
     expect(onEnd).not.toHaveBeenCalled();
@@ -160,7 +173,7 @@ describe('playing', () => {
     const socket = FakeSocket.last;
     const send = socket.send.bind(socket);
     socket.send = (data) => {
-      savedSeq ??= loadSeat(ROOM)!.match!.game.seq;
+      savedSeq ??= savedSeat()!.match!.game.seq;
       send(data);
     };
     press(match!.game, 'hardDrop');
@@ -211,14 +224,14 @@ describe('playing', () => {
     expect(session.match!.game.snapshot()).toEqual({ board: '.'.repeat(200), score: 0, seq: 0, waitingGarbage: 0 });
     FakeSocket.last.receive(enemyPayload(1, { matchId: 'm2' }));
     expect(session.match!.enemy.seq).toBe(1);
-    expect(loadSeat(ROOM)!.match!.matchId).toBe('m2');
+    expect(savedSeat()!.match!.matchId).toBe('m2');
   });
 
   it('goes back to an empty room when the opponent has gone', () => {
     const session = startPlaying();
     tell({ status: 'waiting', matchId: null, players: { player1: player('Ana'), player2: null } });
     expect(session.match).toBeNull();
-    expect(loadSeat(ROOM)!.match).toBeNull();
+    expect(savedSeat()!.match).toBeNull();
   });
 });
 
@@ -270,14 +283,14 @@ describe('coming back', () => {
     expect(session.match).toBe(match);
   });
 
-  it('continues the same game after a reload', () => {
+  it('continues the same game after a reload', async () => {
     const before = startPlaying().match!;
     FakeSocket.last.receive(enemyPayload(1, { enemyClearedLines: 2, enemyBoard: 'Z'.repeat(200) }));
     press(before.game, 'hardDrop', 2);
     FakeSocket.last.receive(enemyPayload(2, { enemyClearedLines: 4 }));
     before.game.update(FALL_MS);
 
-    const session = reload();
+    const session = await reload();
     const socket = serve({ ...PAUSED, lastSeq: 2 });
     expect(socket.sent[0]).toMatchObject({ token: 'secret', ackSeq: 2 });
     expect(session.match!.game.snapshot()).toEqual(before.game.snapshot());
@@ -288,11 +301,11 @@ describe('coming back', () => {
     expect(session.match!.game.waitingGarbage).toBe(4);
   });
 
-  it('repeats that the player has lost', () => {
+  it('repeats that the player has lost', async () => {
     const before = startPlaying();
     press(before.match!.game, 'hardDrop', 50);
     const { seq } = before.match!.game.snapshot();
-    const session = reload();
+    const session = await reload();
     const socket = serve({ ...PAUSED, lastSeq: seq - 1 });
     expect(socket.sent.slice(1, 3)).toMatchObject([
       { type: 'session_payload', seq },
@@ -302,21 +315,22 @@ describe('coming back', () => {
     expect(session.isPlaying).toBe(false);
   });
 
-  it('shows the finished match again after a reload', () => {
+  it('shows the finished match again after a reload', async () => {
     const before = startPlaying().match!;
     press(before.game, 'hardDrop', 2);
-    const session = reload();
+    const session = await reload();
     serve({ status: 'finished', winner: 'player1', reason: 'left', lastSeq: 2 });
     expect(session.match!.game.snapshot()).toEqual(before.game.snapshot());
     expect(session.hasWon).toBe(true);
     expect(onEnd).not.toHaveBeenCalled();
   });
 
-  it('gives up the match if the game can’t be restored', () => {
+  it('gives up the match if the game can’t be restored', async () => {
     startPlaying();
-    const { token } = loadSeat(ROOM)!;
-    sessionStorage.setItem(`arena.seat.${ROOM}`, JSON.stringify({ token, match: null }));
-    reload();
+    // Holding the seat saves it once more.
+    await vi.advanceTimersByTimeAsync(0);
+    localStorage.setItem(`arena.seat.${ROOM}.player1`, JSON.stringify({ ...savedSeat(), match: null }));
+    await reload();
     const socket = serve({ ...PAUSED, lastSeq: 5 });
     expect(socket.sentOf('leave')).toHaveLength(1);
     expect(socket.sentOf('connection')).toHaveLength(0);
@@ -344,6 +358,100 @@ describe('coming back', () => {
     serve({ token: 'other', status: 'waiting', matchId: null, revision: 1 });
     expect(session.state!.status).toBe('waiting');
     expect(session.match).toBeNull();
-    expect(loadSeat(ROOM)).toEqual({ token: 'other', match: null });
+    expect(savedSeat()).toMatchObject({ token: 'other', match: null });
+  });
+});
+
+describe('the saved seat', () => {
+  const seatName = (playerId: PlayerId) => `arena.seat.${ROOM}.${playerId}`;
+  const LOBBY = { status: 'waiting', matchId: null } as const;
+
+  /** Joins as a new player, and waits until the seat is held. */
+  async function sit(playerId: PlayerId, name: string, token: string = playerId): Promise<RoomSession> {
+    const session = openSession(null, name);
+    serve({ ...LOBBY, playerId, token });
+    await vi.waitFor(() => expect(locks.names).toContain(seatName(playerId)));
+    return session;
+  }
+
+  it('can be taken back in a new tab once the old one is closed', async () => {
+    await sit('player2', 'Ben');
+    sessionStorage.clear();
+    expect(await claimSeat(ROOM)).toBeNull();
+    locks.closeTab(seatName('player2'));
+    openSession(await claimSeat(ROOM), 'Someone');
+    FakeSocket.last.open();
+    expect(FakeSocket.last.sent[0]).toMatchObject({ name: 'Ben', token: 'player2' });
+  });
+
+  it.each(['player1', 'player2'] as const)('is the same one when two windows reload, for %s', async (own) => {
+    await sit('player1', 'Ana');
+    await sit('player2', 'Ben');
+    sessionStorage.setItem(`arena.seat.${ROOM}`, own);
+    locks.closeTab(...locks.names);
+    expect(await claimSeat(ROOM)).toMatchObject({ playerId: own, saved: { token: own } });
+  });
+
+  it('is claimed as soon as the old page lets go', async () => {
+    await sit('player1', 'Ana');
+    const claim = claimSeat(ROOM);
+    locks.closeTab(seatName('player1'));
+    expect(await claim).toMatchObject({ playerId: 'player1' });
+  });
+
+  it('is left to the other tab if this one is a copy of it', async () => {
+    await sit('player1', 'Ana');
+    const wait = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(wait.signal);
+    const claim = claimSeat(ROOM);
+    wait.abort();
+    expect(await claim).toBeNull();
+    expect(locks.names).toEqual([seatName('player1')]);
+  });
+
+  it('belongs to the newest player the server gave it to', async () => {
+    const old = await sit('player1', 'Ana', 'old');
+    await sit('player1', 'Ben', 'new');
+    await vi.waitFor(() => expect(savedSeat()).toMatchObject({ name: 'Ben', token: 'new' }));
+    old.leave();
+    expect(savedSeat()).toMatchObject({ name: 'Ben', token: 'new' });
+    expect(locks.names).toEqual([seatName('player1')]);
+  });
+
+  it('stays saved when another tab takes over the connection', async () => {
+    await sit('player1', 'Ana');
+    FakeSocket.last.drop(4001);
+    expect(savedSeat()).toMatchObject({ token: 'player1' });
+    await vi.waitFor(() => expect(locks.names).toEqual([]));
+  });
+
+  it('is let go when leaving, even before it was held', async () => {
+    const session = openSession();
+    serve(LOBBY);
+    session.leave();
+    await vi.waitFor(() => expect(locks.names).toEqual([]));
+    expect(savedSeat()).toBeNull();
+  });
+
+  it('only survives a reload in a browser without locks', async () => {
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+    openSession();
+    serve(LOBBY);
+    expect(await claimSeat(ROOM)).toMatchObject({ playerId: 'player1', saved: { token: 'secret' } });
+    sessionStorage.clear();
+    expect(await claimSeat(ROOM)).toBeNull();
+  });
+
+  it('is deleted after an hour, or when it can’t be read', async () => {
+    await sit('player1', 'Ana');
+    localStorage.setItem(seatName('player2'), 'broken');
+    localStorage.setItem('arena.other', 'broken');
+    deleteOldSeats();
+    expect(savedSeat()).not.toBeNull();
+    expect(localStorage.getItem(seatName('player2'))).toBeNull();
+    vi.advanceTimersByTime(60 * 60 * 1000 + 1);
+    deleteOldSeats();
+    expect(savedSeat()).toBeNull();
+    expect(localStorage.getItem('arena.other')).toBe('broken');
   });
 });

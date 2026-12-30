@@ -25,7 +25,11 @@ export class Player {
   plannedBoard = '';
   readonly problems: string[] = [];
 
-  private constructor(readonly page: Page) {
+  private constructor(public page: Page) {
+    this.watch(page);
+  }
+
+  private watch(page: Page): void {
     page.on('pageerror', (error) => this.problems.push(error.message));
     page.on('console', (message) => {
       if (message.text().includes('Content Security Policy')) this.problems.push(message.text());
@@ -49,12 +53,24 @@ export class Player {
     });
   }
 
-  static async open(browser: Browser, url: string): Promise<Player> {
+  /** Opens a new browser, or another window in the browser of `sharing`. */
+  static async open(browser: Browser, url: string, sharing?: Player): Promise<Player> {
     // Each context has its own storage, like a separate computer.
-    const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
+    const context =
+      sharing?.page.context() ?? (await browser.newContext({ viewport: { width: 1100, height: 800 } }));
     const player = new Player(await context.newPage());
     await player.page.goto(url);
     return player;
+  }
+
+  /** Closes the tab, and opens the same address in a new one. */
+  async reopenTab(): Promise<void> {
+    const url = this.page.url();
+    const context = this.page.context();
+    await this.page.close();
+    this.page = await context.newPage();
+    this.watch(this.page);
+    await this.page.goto(url);
   }
 
   async setName(name: string): Promise<void> {

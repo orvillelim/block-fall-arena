@@ -24,14 +24,14 @@ afterAll(async () => {
 });
 
 /** Ana creates a room, Ben follows her link, and both get ready. */
-async function startMatch(): Promise<{ ana: Player; ben: Player }> {
+async function startMatch({ inOneBrowser = false } = {}): Promise<{ ana: Player; ben: Player }> {
   const ana = await Player.open(browser, SITE);
   players.push(ana);
   await ana.setName('Ana');
   await ana.click('Create game room');
   await ana.sees('Waiting for opponent…');
 
-  const ben = await Player.open(browser, ana.page.url());
+  const ben = await Player.open(browser, ana.page.url(), inOneBrowser ? ana : undefined);
   players.push(ben);
   await ben.setName('Ben');
   await ben.click('Join');
@@ -95,6 +95,52 @@ it('plays a match from the invite to a rematch', async () => {
   await ben.sees('Ana left the match.');
   expect([...ana.problems, ...ben.problems]).toEqual([]);
 }, 120_000);
+
+it('continues the match in a new tab after the old one was closed', async () => {
+  const { ana, ben } = await startMatch();
+  const { matchId } = ben.state;
+  const { seq } = await ben.placePiece();
+  await ben.reopenTab();
+  await Promise.all([ana.canPlay(), ben.canPlay()]);
+  const next = await ben.placePiece();
+  expect(next).toMatchObject({ matchId, seq: seq + 1, myBoard: ben.plannedBoard });
+  expect([...ana.problems, ...ben.problems]).toEqual([]);
+}, 60_000);
+
+it('keeps two windows in one browser apart, also when both reload', async () => {
+  const { ana, ben } = await startMatch({ inOneBrowser: true });
+  const pieces = [await ana.placePiece(), await ben.placePiece()];
+  await Promise.all([ana.page.reload(), ben.page.reload()]);
+  await Promise.all([ana.canPlay(), ben.canPlay()]);
+  const names = [ana, ben].map((player) => player.page.locator('.you .player-name').textContent());
+  expect(await Promise.all(names)).toEqual(['Ana', 'Ben']);
+  expect([(await ana.placePiece()).seq, (await ben.placePiece()).seq]).toEqual(pieces.map(({ seq }) => seq + 1));
+  expect([...ana.problems, ...ben.problems]).toEqual([]);
+}, 60_000);
+
+it('never opens the lobby of a room that doesn’t exist', async () => {
+  const ana = await Player.open(browser, SITE);
+  players.push(ana);
+  // Notes every screen that opens, even for a moment.
+  await ana.page.addInitScript(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+    new MutationObserver(() => {
+      const name = document.querySelector('main')?.className;
+      if (name && seen.at(-1) !== name) seen.push(name);
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const seen = () => ana.page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+
+  await ana.page.goto(`${SITE}?room=ZZZZZZ`);
+  await ana.sees('That room doesn’t exist');
+  expect(await seen()).toEqual(['loading', 'menu']);
+
+  await ana.page.goto(SITE);
+  await ana.page.getByLabel('Enter room ID').fill('ZZZZZZ');
+  await ana.click('Join');
+  await ana.sees('That room doesn’t exist');
+  expect(await seen()).toEqual(['menu']);
+}, 30_000);
 
 it('survives a hidden tab and a server that restarts', async () => {
   const { ana, ben } = await startMatch();

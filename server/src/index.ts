@@ -14,6 +14,7 @@ export default {
 
     if (url.pathname === '/api/health') return Response.json({ ok: true });
     if (url.pathname === '/api/rooms') return withCors(await createRoom(request, env), origin);
+    if (url.pathname.startsWith('/api/rooms/')) return checkRoom(request, env, url.pathname.slice('/api/rooms/'.length));
     if (url.pathname.startsWith('/ws/')) return connect(request, env, url.pathname.slice('/ws/'.length));
     return Response.json({ error: 'not_found' }, { status: 404 });
   },
@@ -32,6 +33,17 @@ async function createRoom(request: Request, env: Env): Promise<Response> {
     }
   }
   return Response.json({ error: 'try_again' }, { status: 503 });
+}
+
+/** Whether a new player can join, so the client can tell them before opening the room. */
+async function checkRoom(request: Request, env: Env, roomId: string): Promise<Response> {
+  if (request.method !== 'GET') return Response.json({ error: 'method_not_allowed' }, { status: 405 });
+  if (!isRoomId(roomId)) return Response.json({ error: 'bad_room_id' }, { status: 400 });
+  if (!(await isWithin(env.CONNECT_LIMIT, request))) return tooManyRequests();
+  const error = await env.GAME_ROOM.getByName(roomId).refusal();
+  const headers = { 'Cache-Control': 'no-store' };
+  if (error === null) return Response.json({ roomId }, { headers });
+  return Response.json({ error }, { status: error === 'room_not_found' ? 404 : 409, headers });
 }
 
 async function connect(request: Request, env: Env, roomId: string): Promise<Response> {

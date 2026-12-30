@@ -10,7 +10,8 @@ export interface MenuOptions {
   error?: string;
   /** An error it throws is shown to the player. */
   onCreate(): Promise<void>;
-  onJoin(roomId: string): void;
+  /** The same goes for this one. */
+  onJoin(roomId: string): Promise<void>;
 }
 
 export function showMenu(root: HTMLElement, { error, onCreate, onJoin }: MenuOptions): void {
@@ -43,16 +44,19 @@ export function showMenu(root: HTMLElement, { error, onCreate, onJoin }: MenuOpt
   if (error) showError(error, false);
 
   const create = screen.querySelector<HTMLButtonElement>('.create')!;
-  create.addEventListener('click', async () => {
-    create.disabled = true;
+  const join = screen.querySelector<HTMLButtonElement>('[type=submit]')!;
+  /** Waits for the server, and shows what went wrong. */
+  const attempt = async (action: () => Promise<void>) => {
+    create.disabled = join.disabled = input.readOnly = true;
     showError('');
     try {
-      await onCreate();
+      await action();
     } catch (problem) {
       showError((problem as Error).message, false);
-      create.disabled = false;
     }
-  });
+    create.disabled = join.disabled = input.readOnly = false;
+  };
+  create.addEventListener('click', () => attempt(onCreate));
 
   input.addEventListener('input', () => {
     const cursor = input.selectionStart;
@@ -60,11 +64,14 @@ export function showMenu(root: HTMLElement, { error, onCreate, onJoin }: MenuOpt
     input.setSelectionRange(cursor, cursor);
     showError('');
   });
-  screen.querySelector('form')!.addEventListener('submit', (event) => {
+  screen.querySelector('form')!.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (join.disabled) return;
     const roomId = parseRoomId(input.value);
     if (roomId) {
-      onJoin(roomId);
+      join.textContent = 'Checking…';
+      await attempt(() => onJoin(roomId));
+      join.textContent = 'Join';
     } else {
       showError(`Room IDs are ${ROOM_ID_LENGTH} letters, like QKRTAB.`);
       input.focus();

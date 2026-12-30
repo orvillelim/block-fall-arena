@@ -14,11 +14,12 @@ Clients run their own game. The Worker owns `GameRoomState` and routes each `Ses
 ## Connecting
 
 1. `POST /api/rooms` returns `201 { "roomId": "QKRTAB" }`.
-2. Open a WebSocket to `/ws/QKRTAB`.
-3. Send `join`. The server answers with `joined`, then `game_room_state`.
-4. Send the text `ping` every 2 seconds. The server answers `pong`. After 5 seconds of silence during a match, the player counts as disconnected.
+2. `GET /api/rooms/QKRTAB` says whether a new player can join: `200 { "roomId": "QKRTAB" }`, `404 { "error": "room_not_found" }`, or `409` with `room_full` or `room_unavailable`. Skip this if you have a `token` for the room, because your own seat can make it look full.
+3. Open a WebSocket to `/ws/QKRTAB`.
+4. Send `join`. The server answers with `joined`, then `game_room_state`.
+5. Send the text `ping` every 2 seconds. The server answers `pong`. After 5 seconds of silence during a match, the player counts as disconnected.
 
-Each IP address can create 10 rooms and open 60 connections per minute. Past that, the server answers `429`. A browser can't read that answer for a WebSocket, so the client treats it as a lost connection and tries again.
+Each IP address can create 10 rooms per minute, and check rooms or open connections 60 times per minute in total. Past that, the server answers `429`. A browser can't read that answer for a WebSocket, so the client treats it as a lost connection and tries again.
 
 Messages are JSON text, up to 4,096 characters. Unknown fields are rejected.
 
@@ -139,7 +140,7 @@ Each client works out its own garbage from `enemyClearedLines`. The server has n
 | Client | `connection { status }` | Say you are `disconnected` (tab hidden) or `connected` (back) |
 | Client | `topped_out { matchId, seq }` | You lost. Send it after the payload for your last piece |
 | Client | `leave` | Give up the seat. Loses the match if one is running |
-| Server | `joined { playerId, token, lastSeq }` | Which player you are. Keep `token` private, in `sessionStorage` |
+| Server | `joined { playerId, token, lastSeq }` | Which player you are. Keep `token` private. See [Keeping the seat](#keeping-the-seat) |
 | Server | `resend { afterSeq }` | Payloads after this one are missing |
 | Server | `error { code }` | The message was refused |
 
@@ -177,6 +178,7 @@ Each client works out its own garbage from `enemyClearedLines`. The server has n
 | Any before `finished` | `failed` | `internal_error` or `restore_failed` |
 | `finished`, `failed` | `playing` | Both sent `ready` |
 | `finished`, `failed` | `waiting` | One wants to play again but the other has gone |
+| `finished`, `failed` | `ready` | A new player takes the empty seat. Not after `restore_failed` |
 | Any outside a match | `closed` | `expired` after 10 minutes, or `abandoned` when everyone leaves |
 
 `failed` is the fallback when a match can't go on. It has no winner. Both can send `ready` to try again, except after `restore_failed`.
@@ -190,9 +192,16 @@ Each client works out its own garbage from `enemyClearedLines`. The server has n
   2. Restore the game, and send payloads after `lastSeq` from `joined`.
   3. Send `connection` with `connected`. Play doesn't resume before this.
 - Outside a match, a seat is kept for 30 seconds after its connection is lost.
+- Once the seat is free, anyone can take it, also after a match.
 - If both players top out together, the first `topped_out` to arrive loses.
+
+### Keeping the seat
+
+The client saves its `token`, name and game in `localStorage`, once per seat, so a player can come back after closing the tab. Seats older than an hour are deleted.
+
+All windows of a browser share `localStorage`, but each window is its own player. So a tab holds a [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) while it uses a seat, and a tab only takes back a seat whose lock is free. `sessionStorage` remembers which seat a tab had, so two windows that reload don't swap. Without Web Locks, a player can only come back by reloading.
 
 ## Not sent
 
 - **The enemy's falling piece.** Only their locked blocks are sent.
-- **Your own board.** The server only keeps it until the other player has it. To survive a page reload, the client must save its game in `sessionStorage`. If it can't restore the game, it should send `leave`.
+- **Your own board.** The server only keeps it until the other player has it. To survive a page reload, the client must save its game. If it can't restore the game, it should send `leave`.
