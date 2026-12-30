@@ -6,6 +6,7 @@ import {
   CLOSE,
   PAYLOADS_KEPT,
   type ErrorCode,
+  type FallingPiece,
   type IncomingPayload,
   type OutgoingPayload,
   type ServerMessage,
@@ -19,10 +20,14 @@ import {
   type PlayerId,
   type Shape,
 } from '../../../shared/src/room-state';
-import { boardToText, emptyGrid } from '../game/grid';
+import { boardFromText, boardToText, emptyGrid, fits } from '../game/grid';
 import { Game, type GameEvents, type GameSnapshot } from '../game/main';
 import { garbageForLines } from '../game/scoring';
+import type { Piece } from '../game/shapes';
 import { Connection } from './connection';
+
+/** Shortest time between two messages about the falling piece. */
+export const PIECE_SEND_MS = 100;
 
 /** For the player to read. */
 export const REFUSED: Partial<Record<ErrorCode, string>> = {
@@ -32,19 +37,21 @@ export const REFUSED: Partial<Record<ErrorCode, string>> = {
   version_unsupported: 'The game has been updated. Reload the page to keep playing.',
 };
 
-/** Both sides of one match. The player's own game runs here; the enemy's only arrives as results. */
+/** Both sides of one match. The player's own game runs here; the enemy's only arrives as messages. */
 export interface Match {
   readonly matchId: string;
   readonly game: Game;
   /** From the enemy's newest payload. */
   enemy: { seq: number; score: number; board: string };
+  /** The enemy's falling piece, where it was last seen. */
+  enemyPiece: Piece | null;
   /** The newest payloads sent, in case the server asks for them again. */
   sent: OutgoingPayload[];
   /** The player has lost here. The server decides who lost first. */
   toppedOut: boolean;
 }
 
-type SavedMatch = Omit<Match, 'game'> & { game: GameSnapshot };
+type SavedMatch = Omit<Match, 'game' | 'enemyPiece'> & { game: GameSnapshot };
 
 /** What a player needs to take their seat back after a reload, or after closing the tab. */
 export interface SavedSeat {
@@ -105,6 +112,10 @@ export class RoomSession {
   private rejoined: { lastSeq: number; ackSeq: number } | null = null;
   private ackSeqSent = 0;
   private refusedBecause: ErrorCode | null = null;
+  /** Runs while a new position of the falling piece waits to be sent. */
+  private pieceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** False if this room's server is too old to know about falling pieces. */
+  private canSendPiece = true;
   private readonly connection: Connection;
 
   constructor(private readonly options: SessionOptions) {
@@ -168,6 +179,7 @@ export class RoomSession {
 
   private stop(isSeatInUse = false): void {
     this.hasStopped = true;
+    clearTimeout(this.pieceTimer);
     this.connection.close();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     if (!isSeatInUse) this.clearSeat();
@@ -181,6 +193,7 @@ export class RoomSession {
 
   private join(): void {
     this.refusedBecause = null;
+    this.canSendPiece = true;
     this.ackSeqSent = this.match?.enemy.seq ?? this.saved?.enemy.seq ?? 0;
     this.connection.send({
       type: 'join',
@@ -203,10 +216,15 @@ export class RoomSession {
       case 'session_payload':
         this.receivePayload(message);
         return this.options.onChange();
+      case 'falling_piece':
+        return this.receivePiece(message);
       case 'resend':
         return this.sendPayloadsAfter(message.afterSeq);
       case 'error':
         this.refusedBecause = message.code;
+        // After a deploy, a running match stays on the old server for a while. It closes
+        // the connection for good after several messages it doesn't know.
+        if (message.code === 'bad_message') this.canSendPiece = false;
         console.warn('The server refused a message:', message.code);
     }
   }
@@ -255,11 +273,14 @@ export class RoomSession {
   private createMatch(matchId: string, saved?: SavedMatch): Match {
     const match: Match = {
       matchId,
-      game: new Game({ shapeAt: (index) => this.shapeAt(index), from: saved?.game }),
+      game: new Game({ shapeAt: (index) => shapeAt(this.state!, index), from: saved?.game }),
       enemy: saved?.enemy ?? { seq: 0, score: 0, board: boardToText(emptyGrid()) },
+      enemyPiece: null,
       sent: saved?.sent ?? [],
       toppedOut: saved?.toppedOut ?? false,
     };
+    match.game.on('spawned', () => this.sendPieceSoon());
+    match.game.on('moved', () => this.sendPieceSoon());
     match.game.on('settled', (result) => this.sendPayload(match, result));
     match.game.on('toppedOut', () => {
       match.toppedOut = true;
@@ -269,9 +290,27 @@ export class RoomSession {
     return match;
   }
 
-  private shapeAt(index: number): Shape | null {
-    const { startIndex, queue } = this.state!.nextShapes;
-    return queue[index - startIndex] ?? null;
+  /** Sends only the newest position when the piece moves often. */
+  private sendPieceSoon(): void {
+    this.pieceTimer ??= setTimeout(() => {
+      this.pieceTimer = undefined;
+      const piece = this.match?.game.board.piece;
+      if (!piece || !this.canSendPiece) return;
+      const { matchId, game } = this.match!;
+      const { rotation, x, y } = piece;
+      this.connection.send({ type: 'falling_piece', matchId, seq: game.snapshot().seq, rotation, x, y });
+    }, PIECE_SEND_MS);
+  }
+
+  private receivePiece({ matchId, seq, rotation, x, y }: FallingPiece): void {
+    const { match } = this;
+    // Without the enemy's newest board, the piece would be drawn on the wrong one.
+    if (!match || matchId !== match.matchId || seq !== match.enemy.seq) return;
+    const shape = shapeAt(this.state!, seq);
+    const piece = shape && { shape, rotation, x, y };
+    if (!piece || !fits(boardFromText(match.enemy.board), piece)) return;
+    match.enemyPiece = piece;
+    this.options.onChange();
   }
 
   /** Saved before it is sent, so a reload can't lose something the server already has. */
@@ -295,6 +334,7 @@ export class RoomSession {
     // The server sends payloads again when it isn't sure they arrived.
     if (!match || matchId !== match.matchId || seq <= match.enemy.seq) return;
     match.enemy = { seq, score: enemyScore, board: enemyBoard };
+    match.enemyPiece = null;
     match.game.addGarbage(garbageForLines(enemyClearedLines));
     this.saveSeat();
   }
@@ -317,7 +357,11 @@ export class RoomSession {
     // Another tab has this seat now, and saves it.
     if (!this.token || this.hold?.isLost) return;
     const { roomId } = this.options;
-    const match = this.match ? { ...this.match, game: this.match.game.snapshot() } : this.saved;
+    let match = this.saved;
+    if (this.match) {
+      const { enemyPiece: _, game, ...rest } = this.match;
+      match = { ...rest, game: game.snapshot() };
+    }
     const seat: SavedSeat = { token: this.token, name: this.name, match, savedAt: Date.now() };
     try {
       localStorage.setItem(seatKey(roomId, this.playerId), JSON.stringify(seat));
@@ -344,6 +388,8 @@ export class RoomSession {
     this.match = null;
     this.saved = null;
     this.token = token;
+    // Closes the old game before it is drawn again, which needs the room's state.
+    this.options.onChange();
     if (playerId === this.playerId && this.hold?.isLost === false) return;
     this.hold?.release();
     this.hold = null;
@@ -452,6 +498,11 @@ function read<T>(get: () => T): T | null {
   } catch {
     return null;
   }
+}
+
+/** The shape at a position in the match's sequence, or null if the room doesn't hold it. */
+export function shapeAt({ nextShapes: { startIndex, queue } }: GameRoomState, index: number): Shape | null {
+  return queue[index - startIndex] ?? null;
 }
 
 const isRunning = ({ status }: GameRoomState) => status === 'playing' || status === 'connection_error';

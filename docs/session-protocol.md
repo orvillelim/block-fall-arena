@@ -99,7 +99,7 @@ A board is exactly 200 characters: 20 rows of 10 squares, starting at the top le
 | `I` `O` `T` `S` `Z` `J` `L` | A block of that shape |
 | `X` | Garbage |
 
-It is the board once lines are cleared and garbage is added. The falling piece isn't included, so the enemy's board changes once per piece.
+It is the board once lines are cleared and garbage is added. The falling piece isn't included. It has [its own message](#fallingpiece).
 
 ### Garbage
 
@@ -130,6 +130,26 @@ Each client works out its own garbage from `enemyClearedLines`. The server has n
 - Keep the last 50 payloads it sent.
 - On `resend { afterSeq }`, send every payload after `afterSeq` again, in order. Then repeat `topped_out` if it had been sent.
 - Ignore an enemy payload whose `seq` it already has.
+
+## FallingPiece
+
+Where a player's falling piece is now, so the other player can watch it. Both directions use the same message, and the server passes it on unchanged.
+
+```json
+{ "type": "falling_piece", "matchId": "m1", "seq": 41, "rotation": 1, "x": 3, "y": 7 }
+```
+
+| Field | Meaning |
+|---|---|
+| `seq` | Pieces the sender has locked so far. The shape is the one at this position in the sequence |
+| `rotation` | Clockwise quarter turns, 0 to 3 |
+| `x`, `y` | Top left of the shape's box on the board. Can be negative |
+
+- It is only for show: never saved, confirmed or sent again. The next one replaces it.
+- Clients send the newest position at most every 100 ms, and only after the piece moved.
+- The server drops it unless the match is `playing`.
+- Ignore it if `seq` isn't the `seq` of the newest payload from the enemy. A new payload removes the piece.
+- After `bad_message`, stop sending it until the next `join`: the room's server is older than this message.
 
 ## Other messages
 
@@ -203,5 +223,4 @@ All windows of a browser share `localStorage`, but each window is its own player
 
 ## Not sent
 
-- **The enemy's falling piece.** Only their locked blocks are sent.
 - **Your own board.** The server only keeps it until the other player has it. To survive a page reload, the client must save its game. If it can't restore the game, it should send `leave`.

@@ -47,11 +47,13 @@ npx wrangler rollback <version-id>
 | 100,000 room requests | 20 incoming messages count as 1. Outgoing messages and our pings are free |
 | 100,000 rows written | Each save is one row, and so is each alarm that is set |
 
+Showing the enemy's falling piece costs an estimated 100 to 150 room requests per five-minute match, and 300 at most. With 345 matches a day, that is 35,000 to 52,000 of the 100,000, or all of it in the worst case. `PIECE_SEND_MS` in `client/src/services/roomSession.ts` sets how often it is sent.
+
 They reset at 00:00 UTC. Past a limit, rooms stop working until then: players see "Couldn't create a room. Try again." or "Connection lost. Reconnecting…".
 
 ## Limits for each player
 
-Each IP address can create 10 rooms and open 60 connections per minute. Cloudflare counts this separately at each of its locations, so it slows down abuse but isn't exact. Change it under `ratelimits` in `server/wrangler.jsonc`.
+Each IP address can create 10 rooms per minute, and check rooms or open connections 60 times per minute in total. Cloudflare counts this separately at each of its locations, so it slows down abuse but isn't exact. Change it under `ratelimits` in `server/wrangler.jsonc`.
 
 ## Before promoting it widely
 

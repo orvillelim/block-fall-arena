@@ -104,6 +104,11 @@ export class Game {
     return { grid: this.grid, piece: this.piece, shadow: this.shadow };
   }
 
+  /** The shape after the falling one, or the first one before the match starts. Null if it hasn't arrived yet. */
+  get nextShape(): ShapeName | null {
+    return this.shapeAt(this.seq + (this.piece ? 1 : 0));
+  }
+
   get score(): number {
     return this.currentScore;
   }

@@ -159,7 +159,7 @@ input[aria-invalid='true'] {
   animation: drift linear infinite;
 }
 
-.backdrop-piece i {
+.shape-outline i {
   position: absolute;
   width: 0.92em;
   height: 0.92em;
@@ -353,12 +353,16 @@ input[aria-invalid='true'] {
 
 .player {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  position: relative;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
   height: 100%;
   text-align: center;
 }
 
 .player-name {
+  justify-self: center;
+  /* Stops short of the next shape. */
+  max-width: 204px;
   overflow: hidden;
   font-size: 1.25rem;
   font-weight: 500;
@@ -373,8 +377,32 @@ input[aria-invalid='true'] {
   font-variant-numeric: tabular-nums;
 }
 
+/* Beside the score, where there is room whatever the size of the board. */
+.next {
+  position: absolute;
+  top: 0;
+  left: calc(50% + 110px);
+  width: 76px;
+  height: 66px;
+  padding-top: 6px;
+  color: var(--muted);
+  background: var(--panel);
+  border: 2px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.875rem;
+  line-height: 1.2;
+}
+
+.next .shape-outline {
+  position: relative;
+  top: 3px;
+  margin-inline: auto;
+  font-size: 15px;
+}
+
 .board {
   position: relative;
+  grid-row: -2;
   container-type: size;
   min-height: 0;
   overflow: hidden;
@@ -398,6 +426,17 @@ input[aria-invalid='true'] {
   max-height: calc(var(--square) * 20);
   background: repeating-linear-gradient(to top, var(--red) 0 calc(var(--square) - 3px), transparent 0 var(--square));
   border-radius: 4px;
+}
+
+@media (max-width: 860px) {
+  .player-name {
+    max-width: 100%;
+  }
+
+  .next {
+    position: static;
+    margin: 4px auto;
+  }
 }
 
 .pause {
