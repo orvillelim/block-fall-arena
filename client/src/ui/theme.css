@@ -75,6 +75,20 @@ ul {
   border-color: var(--line);
 }
 
+.button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.button:disabled:hover {
+  background: var(--panel);
+}
+
+.button.primary:disabled:hover {
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+
 :focus-visible {
   outline: 3px solid var(--yellow);
   outline-offset: 3px;
@@ -159,9 +173,10 @@ input[aria-invalid='true'] {
   }
 }
 
-/* Menu and lobby */
+/* Menu, invite and lobby */
 
 .menu,
+.join,
 .lobby {
   display: flex;
   flex-direction: column;
@@ -244,6 +259,37 @@ input[aria-invalid='true'] {
   text-align: center;
 }
 
+.player-slot {
+  gap: 6px;
+  text-align: center;
+}
+
+.slot-name {
+  overflow: hidden;
+  font-size: 1.375rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.slot-status {
+  color: var(--muted);
+}
+
+.player-slot.is-ready {
+  border-color: #45ff7d;
+}
+
+.player-slot.is-ready .slot-status {
+  color: #45ff7d;
+}
+
+.lobby-notice {
+  min-height: 1.5em;
+  margin-bottom: 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
 .versus {
   color: var(--yellow);
   font-size: 1.75rem;
@@ -312,6 +358,7 @@ input[aria-invalid='true'] {
 
 .board {
   position: relative;
+  container-type: size;
   min-height: 0;
   overflow: hidden;
 }
@@ -319,6 +366,44 @@ input[aria-invalid='true'] {
 .board canvas {
   position: absolute;
   inset: 0;
+}
+
+/* Rows of garbage on their way, as a bar in the space left of the board. */
+.garbage-bar {
+  position: absolute;
+  /* The board is drawn 21.2 squares high and centred, and half of it is 5.6 squares wide. */
+  --square: calc(100cqh / 21.2);
+  bottom: calc(var(--square) * 0.6);
+  left: max(0px, calc(50cqw - var(--square) * 5.6 - 20px));
+  z-index: 1;
+  width: 12px;
+  height: calc(var(--rows) * var(--square));
+  max-height: calc(var(--square) * 20);
+  background: repeating-linear-gradient(to top, var(--red) 0 calc(var(--square) - 3px), transparent 0 var(--square));
+  border-radius: 4px;
+}
+
+.pause {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 0 12%;
+}
+
+.pause[hidden] {
+  display: none;
+}
+
+.pause p {
+  padding: 14px 18px;
+  background: rgb(10 4 26 / 88%);
+  border: 2px solid var(--yellow);
+  border-radius: 16px;
+  font-size: 1.125rem;
 }
 
 .countdown {
@@ -382,6 +467,10 @@ kbd {
   --result-color: var(--red);
 }
 
+.result.stopped {
+  --result-color: var(--yellow);
+}
+
 .result::backdrop {
   background: rgb(10 4 26 / 72%);
 }
@@ -394,8 +483,18 @@ kbd {
   outline: none;
 }
 
+.result-reason {
+  margin-top: 8px;
+}
+
 .result-score {
-  margin: 14px 0 26px;
+  margin: 14px 0 20px;
+}
+
+.result-status {
+  min-height: 1.5em;
+  margin-bottom: 14px;
+  color: var(--muted);
 }
 
 .result-score span {

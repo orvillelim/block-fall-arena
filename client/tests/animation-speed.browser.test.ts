@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { settings } from '../src/config';
 import { FALL_MS } from '../src/game/constants';
 import { BoardAnimation } from '../src/render/animation';
-import { sampleOpponent } from '../src/services/opponent';
 import { createBackdrop } from '../src/ui/backdrop';
 import { showGame } from '../src/ui/gameScreen';
 import { press, startGame } from './helpers/game';
+import { matchView } from './helpers/session';
 
 const normalSpeed = settings.animationSpeed;
 let cleanUp = () => {};
@@ -72,12 +72,8 @@ describe('animation speed setting', () => {
     const countdownMs = () => {
       cleanUp();
       document.body.replaceChildren();
-      cleanUp = showGame(document.body, {
-        username: 'Ana',
-        opponent: sampleOpponent(),
-        onPlayAgain() {},
-        onMenu() {},
-      });
+      const session = matchView({ status: 'playing', startsInMs: 3000 });
+      cleanUp = showGame(document.body, { session, onLeave() {} }).close!;
       const [animation] = document.querySelector('.countdown')!.getAnimations();
       return Number(animation.effect!.getTiming().duration);
     };
