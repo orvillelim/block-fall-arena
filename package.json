@@ -1,0 +1,12 @@
+{
+  "name": "tetris-arena",
+  "private": true,
+  "type": "module",
+  "workspaces": ["client"],
+  "scripts": {
+    "dev": "npm run dev -w client",
+    "typecheck": "npm run typecheck -w client",
+    "test": "npm run test -w client",
+    "build": "npm run build -w client"
+  }
+}
