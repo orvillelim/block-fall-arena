@@ -23,6 +23,8 @@ export async function advance(roomId: string, ms: number): Promise<void> {
 export class TestClient {
   readonly received: ServerMessage[] = [];
   closeCode: number | null = null;
+  /** Lets a test answer messages the way a real client would. */
+  onMessage: (message: ServerMessage) => void = () => {};
   token = '';
   private read = 0;
 
@@ -31,7 +33,9 @@ export class TestClient {
     ws.addEventListener('message', ({ data }) => {
       if (data === 'pong') return;
       // Every message the server sends must match its schema.
-      this.received.push(ServerMessageSchema.parse(JSON.parse(data as string)));
+      const message = ServerMessageSchema.parse(JSON.parse(data as string));
+      this.received.push(message);
+      this.onMessage(message);
     });
     ws.addEventListener('close', ({ code }) => (this.closeCode = code));
   }

@@ -21,7 +21,7 @@ export const CLOSE = {
   replaced: 4001,
   roomFull: 4003,
   roomNotFound: 4004,
-  /** No pings arrived. Reconnect. */
+  /** No pings arrived, or the connection never joined. Reconnect. */
   silent: 4008,
 } as const;
 

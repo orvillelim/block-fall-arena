@@ -69,6 +69,40 @@ describe('joining', () => {
   });
 });
 
+describe('connections that never join', () => {
+  const openIdle = (roomId: string) => Promise.all(Array.from({ length: 10 }, () => TestClient.open(roomId)));
+
+  it('cannot keep a new player out', async () => {
+    const roomId = await createRoom();
+    await openIdle(roomId);
+    expect((await TestClient.join(roomId)).joined.playerId).toBe('player1');
+  });
+
+  it('cannot keep a player from coming back to a match', async () => {
+    const { roomId, one, two } = await startMatch();
+    two.close();
+    await one.state('connection_error');
+    await openIdle(roomId);
+    expect((await TestClient.join(roomId, { token: two.token })).joined.playerId).toBe('player2');
+    expect(one.closeCode).toBeNull();
+  });
+});
+
+it('gives no seat to a connection that closed while its token was being hashed', async () => {
+  const roomId = await createRoom();
+  const seats = await runInDurableObject(roomStub(roomId), async (room, ctx) => {
+    room.fetch(new Request('https://game.test/ws'));
+    const [ws] = ctx.getWebSockets();
+    const joining = room.webSocketMessage(ws, JSON.stringify({ type: 'join', version: 1, name: 'Gone' }));
+    ws.close(1000);
+    room.webSocketClose(ws);
+    await joining;
+    const { data } = ctx.storage.sql.exec<{ data: string }>('SELECT data FROM room').one();
+    return JSON.parse(data).state.players;
+  });
+  expect(seats).toEqual({ player1: null, player2: null });
+});
+
 describe('a match', () => {
   it('starts when both are ready, with the same state for both', async () => {
     const { one, two, state } = await startMatch();
@@ -266,6 +300,35 @@ describe('restarts', () => {
     one.lock(matchId, 2, { score: 200, lines: 1 });
     expect((await two.next('session_payload', ({ seq }) => seq > before.seq)).enemyScore).toBe(200);
     expect((await one.state('playing')).revision).toBeGreaterThan(revision);
+  });
+
+  it.each([1, 5, 10, 20])('recovers lost payloads while %i more are on their way', async (onTheirWay) => {
+    const { roomId, one, two, matchId } = await startMatch();
+    const lost = 10;
+    for (let seq = 1; seq <= lost; seq++) one.lock(matchId, seq);
+    await two.next('session_payload', ({ seq }) => seq === lost);
+    // Go back to the save from the start of the match, as after a crash.
+    await runInDurableObject(roomStub(roomId), (_, ctx) => {
+      const { data } = ctx.storage.sql.exec<{ data: string }>('SELECT data FROM room').one();
+      const record = JSON.parse(data);
+      record.match.lastSeq.player1 = 0;
+      record.match.undelivered.player2 = [];
+      ctx.storage.sql.exec('UPDATE room SET data = ?', JSON.stringify(record));
+    });
+    await evictDurableObject(roomStub(roomId));
+
+    const last = lost + onTheirWay;
+    let asked = 0;
+    // What docs/session-protocol.md tells a client to do.
+    one.onMessage = (message) => {
+      if (message.type !== 'resend') return;
+      asked++;
+      for (let seq = message.afterSeq + 1; seq <= last; seq++) one.lock(matchId, seq);
+    };
+    for (let seq = lost + 1; seq <= last; seq++) one.lock(matchId, seq);
+    await two.next('session_payload', ({ seq }) => seq === last);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect({ closeCode: one.closeCode, asked }).toEqual({ closeCode: null, asked: 1 });
   });
 
   it('pauses when a restart drops the connections', async () => {

@@ -36,6 +36,15 @@ interface Attachment {
   joinedAt: number;
 }
 
+/** What a connection has been sending. Starts again after hibernation, which does no harm. */
+interface Traffic {
+  allowance: number;
+  at: number;
+  bad: number;
+  /** The last resend request. */
+  asked?: { afterSeq: number; at: number };
+}
+
 const both = <T>(make: () => T): PerPlayer<T> => ({ player1: make(), player2: make() });
 
 /** One room: its connections and the only trusted copy of its state. */
@@ -49,7 +58,7 @@ export class GameRoom extends DurableObject<Env> {
   private hasUnsaved = false;
   private alarmAt: number | null = null;
   private wokeAt = 0;
-  private readonly traffic = new WeakMap<WebSocket, { allowance: number; at: number; bad: number }>();
+  private readonly traffic = new WeakMap<WebSocket, Traffic>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -71,14 +80,11 @@ export class GameRoom extends DurableObject<Env> {
 
   override fetch(_request: Request): Response {
     const { 0: client, 1: server } = new WebSocketPair();
-    const open = this.ctx.getWebSockets().length;
-    this.ctx.acceptWebSocket(server);
+    this.closeIdleConnections();
+    // The tag says when it was opened. Unlike a field, it survives hibernation.
+    this.ctx.acceptWebSocket(server, [String(this.now())]);
     // Browsers can't read a refused upgrade, so problems are reported over the socket.
-    if (!this.record) {
-      this.reject(server, 'room_not_found', CLOSE.roomNotFound);
-    } else if (open >= limits.MAX_CONNECTIONS) {
-      this.reject(server, 'room_full', CLOSE.roomFull);
-    }
+    if (!this.record) this.reject(server, 'room_not_found', CLOSE.roomNotFound);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -153,6 +159,8 @@ export class GameRoom extends DurableObject<Env> {
     message: Join,
     { token, tokenHash, givenHash }: { token: string; tokenHash: string; givenHash: string | null },
   ): void {
+    // It can close while the token is being hashed. A seat given to it now would never be freed.
+    if (ws.readyState !== WebSocket.OPEN) return;
     const { record } = this;
     if (!record) return this.reject(ws, 'room_not_found', CLOSE.roomNotFound);
     if (message.version !== PROTOCOL_VERSION) return this.reject(ws, 'version_unsupported', CLOSE.policy);
@@ -366,8 +374,17 @@ export class GameRoom extends DurableObject<Env> {
     return this.inMatch() && this.record!.state.matchId === matchId;
   }
 
+  /**
+   * Asks once for each gap. Payloads already on their way also arrive out of order,
+   * and answering a request for each of them would put the client over its message limit.
+   */
   private askForResend(ws: WebSocket, playerId: PlayerId): void {
-    this.send(ws, { type: 'resend', afterSeq: this.record!.match!.lastSeq[playerId] });
+    const afterSeq = this.record!.match!.lastSeq[playerId];
+    const traffic = this.trafficOf(ws);
+    const now = this.now();
+    if (traffic.asked?.afterSeq === afterSeq && now < traffic.asked.at + limits.RESEND_RETRY_MS) return;
+    traffic.asked = { afterSeq, at: now };
+    this.send(ws, { type: 'resend', afterSeq });
   }
 
   private topUpShapes({ lastSeq, shapeRandom }: PrivateMatch): boolean {
@@ -569,6 +586,19 @@ export class GameRoom extends DurableObject<Env> {
 
   // --- Connections ---
 
+  /**
+   * Makes space for one more connection by closing the oldest ones that never
+   * joined. Players are never closed, so idle connections can't keep them out.
+   */
+  private closeIdleConnections(): void {
+    const open = this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN);
+    const excess = open.length + 1 - limits.MAX_CONNECTIONS;
+    if (excess <= 0) return;
+    const openedAt = (ws: WebSocket) => Number(this.ctx.getTags(ws)[0]);
+    const idle = open.filter((ws) => !attachmentOf(ws)).sort((a, b) => openedAt(a) - openedAt(b));
+    for (const ws of idle.slice(0, excess)) ws.close(CLOSE.silent, 'never joined');
+  }
+
   private attach(ws: WebSocket, playerId: PlayerId): void {
     const attachment: Attachment = { playerId, joinedAt: this.now() };
     ws.serializeAttachment(attachment);
@@ -612,7 +642,7 @@ export class GameRoom extends DurableObject<Env> {
     return traffic.allowance >= 0;
   }
 
-  private trafficOf(ws: WebSocket) {
+  private trafficOf(ws: WebSocket): Traffic {
     let traffic = this.traffic.get(ws);
     if (!traffic) {
       traffic = { allowance: limits.MESSAGE_BURST, at: this.now(), bad: 0 };

@@ -25,11 +25,13 @@ export const SHAPES_AHEAD = 14;
 export const SAVE_EVERY_MS = 5 * SECOND;
 
 // --- Connection protection ---
-/** Open sockets per room. Two are players; the rest allow for reconnects. */
+/** Open sockets per room. Past this, the oldest ones that never joined are closed. */
 export const MAX_CONNECTIONS = 10;
 /** Steady message rate per connection. */
 export const MESSAGES_PER_SECOND = 30;
 /** Extra messages allowed at once, for resending after a reconnect. */
 export const MESSAGE_BURST = 150;
+/** Wait before asking again for the same missing payloads. */
+export const RESEND_RETRY_MS = 2 * SECOND;
 /** Unreadable messages allowed before the connection is closed. */
 export const MAX_BAD_MESSAGES = 10;

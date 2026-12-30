@@ -130,7 +130,7 @@ Each client works out its own garbage from `enemyClearedLines`.
 | 1011 | Server error | Yes |
 | 4001 | Another tab or connection took this seat | No |
 | 4003, 4004 | Room full or unavailable, room not found | No |
-| 4008 | No pings arrived | Yes |
+| 4008 | No pings arrived, or the connection never sent `join` | Yes |
 | Anything else | Connection lost | Yes, with growing, slightly random delays |
 
 ## Status changes
