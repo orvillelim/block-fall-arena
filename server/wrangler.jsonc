@@ -1,0 +1,19 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tetris-arena",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-17",
+  "observability": { "enabled": true },
+  "durable_objects": {
+    "bindings": [{ "name": "GAME_ROOM", "class_name": "GameRoom" }],
+    // Lets a running match finish before a deploy restarts its room (seconds).
+    "code_update_strategy": { "mode": "deferred", "max_delay": 900 }
+  },
+  "exports": {
+    "GameRoom": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "vars": {
+    // Other sites allowed to connect, separated by commas. The server's own address always is.
+    "ALLOWED_ORIGINS": "http://localhost:5173"
+  }
+}
