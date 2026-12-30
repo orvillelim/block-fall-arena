@@ -102,8 +102,8 @@ describe('garbage', () => {
     dropRight(game);
     // Two rows were left to land, so everything is two rows higher.
     expect(new Set(animation.clearing!.cells.map(({ y }) => y))).toEqual(new Set([15, 16, 17]));
-    expect(animation.rowLift(17)).toBe(3);
-    expect(animation.rowLift(18)).toBe(0);
-    expect(animation.rowLift(19)).toBe(0);
+    expect(animation.lift(0, 17)).toBe(3);
+    expect(animation.lift(0, 18)).toBe(0);
+    expect(animation.lift(0, 19)).toBe(0);
   });
 });

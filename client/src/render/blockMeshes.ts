@@ -7,8 +7,8 @@ import { pieceCells, SHAPE_NAMES } from '../game/shapes';
 import type { BoardAnimation } from './animation';
 import { BLOCK_BRIGHTNESS, BOARD, GARBAGE_COLOR, GLOW_OPACITY, PIECE_COLORS, SHADOW } from './style';
 
-/** A full grid, a piece above it, and four rows still fading out. */
-const MAX_BLOCKS = COLS * ROWS + 4 + COLS * 4;
+/** A full grid, a piece above it, and cleared blocks still fading out. */
+const MAX_BLOCKS = COLS * ROWS * 2 + 4;
 const WHITE = new THREE.Color('#ffffff');
 
 /** Centre of a grid square, with the board centred on the origin. */
@@ -148,9 +148,8 @@ export class BlockMeshes {
     this.group.position.y = -(animation?.bounce ?? 0);
 
     grid.forEach((row, y) => {
-      const lift = animation?.rowLift(y) ?? 0;
       row.forEach((shape, x) => {
-        if (shape) this.addBlock(x, y - lift, shape, animation?.popStrength(x, y));
+        if (shape) this.addBlock(x, y - (animation?.lift(x, y) ?? 0), shape, animation?.popStrength(x, y));
       });
     });
 

@@ -7,11 +7,12 @@ import {
   addGarbageRows,
   boardFromText,
   boardToText,
-  clearLines,
+  clearAndDrop,
   emptyGrid,
   fits,
   landingPosition,
   lockPiece,
+  type ClearedBlock,
   type Grid,
 } from './grid';
 import { garbageForLines, pointsForLines } from './scoring';
@@ -39,8 +40,8 @@ export interface GameEvents {
   moved: { piece: Piece; previous: Piece };
   dropped: { piece: Piece; rows: number };
   locked: { piece: Piece };
-  /** `rows` are row numbers before removal; `before` still contains those rows. */
-  linesCleared: { rows: number[]; before: Grid };
+  /** `rows` were filled by the piece. `blocks` also has those in rows that falling blocks filled. */
+  linesCleared: { rows: number[]; blocks: ClearedBlock[]; fell: number[][] };
   scoreChanged: { score: number };
   /** Garbage waiting to land has changed. */
   garbageChanged: { waiting: number };
@@ -256,12 +257,11 @@ export class Game {
   }
 
   private clearFullRows(): number {
-    const before = this.grid;
-    const { grid, clearedRows } = clearLines(before);
+    const { grid, clearedRows, clearedBlocks, fell } = clearAndDrop(this.grid);
     if (clearedRows.length > 0) {
       this.grid = grid;
       this.currentScore += pointsForLines(clearedRows.length);
-      this.emit('linesCleared', { rows: clearedRows, before });
+      this.emit('linesCleared', { rows: clearedRows, blocks: clearedBlocks, fell });
       this.emit('scoreChanged', { score: this.currentScore });
     }
     return clearedRows.length;

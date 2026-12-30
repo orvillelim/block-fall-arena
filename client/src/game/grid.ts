@@ -6,12 +6,20 @@ export const GARBAGE = 'X';
 export type BlockName = ShapeName | typeof GARBAGE;
 export type Cell = BlockName | null;
 /** Rows from top to bottom, each with `COLS` cells. */
-export type Grid = readonly (readonly Cell[])[];
+export type Grid = Rows<BlockName>;
+type Rows<T> = readonly (readonly (T | null)[])[];
 
-const emptyRow = (): Cell[] => Array<Cell>(COLS).fill(null);
+/** A block that a cleared line removed, where it was before. */
+export interface ClearedBlock {
+  x: number;
+  y: number;
+  shape: BlockName;
+}
+
+const emptyRow = <T = BlockName>(): (T | null)[] => Array<T | null>(COLS).fill(null);
 
 export function emptyGrid(): Grid {
-  return Array.from({ length: ROWS }, emptyRow);
+  return Array.from({ length: ROWS }, () => emptyRow());
 }
 
 /** Builds a grid from its bottom rows, written as text with "." for an empty cell. */
@@ -56,11 +64,62 @@ export function lockPiece(grid: Grid, piece: Piece): Grid {
 }
 
 /** Removes full rows and moves the rows above them down. */
-export function clearLines(grid: Grid): { grid: Grid; clearedRows: number[] } {
+export function clearLines<T>(grid: Rows<T>): { grid: Rows<T>; clearedRows: number[] } {
   const clearedRows = grid.flatMap((row, y) => (row.every((cell) => cell !== null) ? [y] : []));
   if (clearedRows.length === 0) return { grid, clearedRows };
   const kept = grid.filter((_, y) => !clearedRows.includes(y));
-  return { grid: [...clearedRows.map(emptyRow), ...kept], clearedRows };
+  return { grid: [...clearedRows.map(() => emptyRow<T>()), ...kept], clearedRows };
+}
+
+/** Blocks that touch form a group. A group with no connection to the floor falls until it lands on something. */
+function dropLooseBlocks<T>(grid: Rows<T>): Rows<T> {
+  const next = grid.map((row) => [...row]);
+  const unseen = grid.map((row) => [...row]);
+  const takeGroup = (x: number, y: number): { x: number; y: number; block: T }[] => {
+    const block = unseen[y]?.[x];
+    if (!block) return [];
+    unseen[y][x] = null;
+    return [{ x, y, block }, ...takeGroup(x - 1, y), ...takeGroup(x + 1, y), ...takeGroup(x, y - 1), ...takeGroup(x, y + 1)];
+  };
+  for (let x = 0; x < COLS; x++) takeGroup(x, ROWS - 1);
+  let loose = unseen.flatMap((row, y) => row.map((_, x) => takeGroup(x, y))).filter((group) => group.length > 0);
+  for (const { x, y } of loose.flat()) next[y][x] = null;
+
+  while (loose.length > 0) {
+    const landed = loose.find((group) => group.some(({ x, y }) => y === ROWS - 1 || next[y + 1][x] !== null));
+    if (landed) {
+      for (const { x, y, block } of landed) next[y][x] = block;
+      loose = loose.filter((group) => group !== landed);
+    } else {
+      for (const cell of loose.flat()) cell.y++;
+    }
+  }
+  return next;
+}
+
+/** Clears full rows and drops what they held up, until no row is full and nothing floats. */
+export function clearAndDrop(before: Grid): {
+  grid: Grid;
+  /** Rows that were full at the start. Falling blocks can fill more, which aren't counted. */
+  clearedRows: number[];
+  clearedBlocks: ClearedBlock[];
+  /** For each square of the new grid, how many rows its block fell. */
+  fell: number[][];
+} {
+  // Each block remembers where it came from.
+  let grid: Rows<ClearedBlock> = before.map((row, y) => row.map((shape, x) => shape && { x, y, shape }));
+  const clearedBlocks: ClearedBlock[] = [];
+  const first = clearLines(grid).clearedRows;
+  for (let rows = first; rows.length > 0; rows = clearLines(grid).clearedRows) {
+    clearedBlocks.push(...rows.flatMap((y) => grid[y].filter((block) => block !== null)));
+    grid = dropLooseBlocks(clearLines(grid).grid);
+  }
+  return {
+    grid: grid.map((row) => row.map((block) => block && block.shape)),
+    clearedRows: first,
+    clearedBlocks,
+    fell: grid.map((row, y) => row.map((block) => (block ? y - block.y : 0))),
+  };
 }
 
 /**

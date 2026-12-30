@@ -4,7 +4,8 @@
  */
 import { settings } from '../config';
 import type { Game } from '../game/main';
-import type { BlockName, Grid } from '../game/grid';
+import { COLS } from '../game/constants';
+import type { ClearedBlock } from '../game/grid';
 import { pieceCells, type Point } from '../game/shapes';
 
 const GLIDE_MS = 35;
@@ -23,29 +24,11 @@ export const prefersReducedMotion = (): boolean =>
 /** How long an animation should take at the current animation speed. */
 export const animationMs = (normalMs: number): number => normalMs / settings.animationSpeed;
 
-export interface ClearingCell {
-  x: number;
-  y: number;
-  shape: BlockName;
-}
-
 interface LineClear {
   age: number;
-  cells: ClearingCell[];
-  /** For each row of the new grid, how many rows it fell. */
-  fell: number[];
-}
-
-/** How far each row of the grid fell after `rows` were removed. */
-export function rowsFallen(rows: readonly number[], rowCount: number): number[] {
-  const kept = Array.from({ length: rowCount }, (_, y) => y).filter((y) => !rows.includes(y));
-  return Array.from({ length: rowCount }, (_, y) =>
-    y < rows.length ? 0 : y - kept[y - rows.length],
-  );
-}
-
-function cellsInRows(grid: Grid, rows: readonly number[]): ClearingCell[] {
-  return rows.flatMap((y) => grid[y].flatMap((shape, x) => (shape ? [{ x, y, shape }] : [])));
+  cells: ClearedBlock[];
+  /** For each square of the new grid, how many rows its block fell. */
+  fell: number[][];
 }
 
 export class BoardAnimation {
@@ -74,13 +57,13 @@ export class BoardAnimation {
       }),
       game.on('locked', ({ piece }) => {
         this.pop = { age: 0, cells: pieceCells(piece) };
-        // Rows still falling from the last clear would carry the new blocks with them.
+        // Blocks still falling from the last clear would carry the new blocks with them.
         this.clear = null;
       }),
-      game.on('linesCleared', ({ rows, before }) => {
+      game.on('linesCleared', ({ blocks, fell }) => {
         // The locked piece's squares have moved, so its pop no longer lines up.
         this.pop = null;
-        this.clear = { age: 0, cells: cellsInRows(before, rows), fell: rowsFallen(rows, before.length) };
+        this.clear = { age: 0, cells: blocks, fell };
       }),
       game.on('garbageAdded', ({ rows }) => this.moveUp(rows)),
     ];
@@ -102,15 +85,15 @@ export class BoardAnimation {
     return this.pop?.cells.some(([px, py]) => px === x && py === y) ? 1 - this.pop.age / POP_MS : 0;
   }
 
-  /** How many squares above its real position to draw a row. */
-  rowLift(y: number): number {
+  /** How many squares above its real position to draw a block. */
+  lift(x: number, y: number): number {
     if (!this.clear) return 0;
     const progress = Math.max(0, this.clear.age - CLEAR_FLASH_MS) / CLEAR_FALL_MS;
-    return this.clear.fell[y] * (1 - progress * progress);
+    return this.clear.fell[y][x] * (1 - progress * progress);
   }
 
-  /** Squares of rows being cleared, and how far they have faded from 1 to 0. */
-  get clearing(): { cells: ClearingCell[]; strength: number } | null {
+  /** Blocks being cleared, and how far they have faded from 1 to 0. */
+  get clearing(): { cells: ClearedBlock[]; strength: number } | null {
     if (!this.clear || this.clear.age >= CLEAR_FLASH_MS) return null;
     return { cells: this.clear.cells, strength: 1 - this.clear.age / CLEAR_FLASH_MS };
   }
@@ -120,7 +103,7 @@ export class BoardAnimation {
     if (this.pop) this.pop.cells = this.pop.cells.map(([x, y]) => [x, y - rows]);
     if (this.clear) {
       this.clear.cells = this.clear.cells.flatMap((cell) => (cell.y >= rows ? [{ ...cell, y: cell.y - rows }] : []));
-      this.clear.fell = [...this.clear.fell.slice(rows), ...Array<number>(rows).fill(0)];
+      this.clear.fell = [...this.clear.fell.slice(rows), ...Array.from({ length: rows }, () => Array<number>(COLS).fill(0))];
     }
   }
 

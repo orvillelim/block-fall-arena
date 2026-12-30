@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ROWS } from '../src/game/constants';
-import { clearLines, emptyGrid, gridFromText } from '../src/game/grid';
-import { rowsFallen } from '../src/render/animation';
+import { COLS, ROWS } from '../src/game/constants';
+import { clearLines, emptyGrid, gridFromText, type Grid } from '../src/game/grid';
+import { BoardAnimation } from '../src/render/animation';
 import { press, startGame } from './helpers/game';
 
 const FULL = 'IIIIIIIIII';
@@ -83,9 +83,83 @@ describe('clearing lines in a match', () => {
   });
 });
 
-describe('rowsFallen', () => {
-  it('counts the cleared rows below each row', () => {
-    // Rows 2 and 4 go: row 3 falls one, rows 0 and 1 fall two, row 5 stays.
-    expect(rowsFallen([2, 4], 6)).toEqual([0, 0, 2, 2, 1, 0]);
+describe('blocks left without support by a cleared line', () => {
+  /** Drops a flat I into columns 3 to 6. */
+  function dropI(rows: readonly string[]) {
+    const game = startGame('I', rows);
+    const results: { clearedLines: number; score: number }[] = [];
+    game.on('settled', ({ clearedLines, score }) => results.push({ clearedLines, score }));
+    press(game, 'hardDrop');
+    return { grid: game.board.grid, result: results[0] };
+  }
+
+  it.each([
+    ['one block falls into the hole', ['.T........', 'TTT....TTT', 'O.OOOOOOO.'], ['OTOOOOOOO.']],
+    ['two blocks fall together', ['.......SS.', 'TTT....TTT', 'O.OOOOO..O'], ['O.OOOOOSSO']],
+    [
+      'blocks land on other blocks',
+      ['.......SS.', 'TTT....TTT', 'OOOOOO...O', 'OOOOOO.O.O'],
+      ['OOOOOO.SSO', 'OOOOOO.O.O'],
+    ],
+    [
+      'a block falls past others beside it, to the bottom of a deep hole',
+      ['.T........', 'TTT....TTT', 'O.OOOOOO.O', 'O.OOOO.OOO'],
+      ['O.OOOOOO.O', 'OTOOOO.OOO'],
+    ],
+    [
+      'blocks land on top of each other',
+      ['.S........', '..........', '.T........', 'TTT....TTT', 'O.OOOOOO.O', 'O.OOOO.OOO'],
+      ['OSOOOOOO.O', 'OTOOOO.OOO'],
+    ],
+    [
+      'a block that is still attached stays over the hole',
+      ['LL........', 'TTT....TTT', 'O.OOOOOOO.'],
+      ['LL........', 'O.OOOOOOO.'],
+    ],
+  ])('%s', (_, before, after) => expect(dropI(before).grid).toEqual(gridFromText(after)));
+
+  it('clears a row they fill, without a reward', () => {
+    const { grid, result } = dropI(['.T........', 'TTT....TTT', 'O.OOOOOOOO']);
+    expect(grid).toEqual(emptyGrid());
+    expect(result).toEqual({ clearedLines: 1, score: 100 });
+  });
+
+  it('draws every block falling from where it was', () => {
+    const game = startGame('I', ['.T.......S', 'TTT....TTT', 'O.O.OOOOOO', 'O.OOOO.OOO']);
+    const animation = new BoardAnimation(game);
+    press(game, 'hardDrop');
+    expect(game.board.grid).toEqual(gridFromText(['.........S', 'O.O.OOOOOO', 'OTOOOO.OOO']));
+    expect(animation.lift(1, 19)).toBe(3);
+    expect(animation.lift(9, 17)).toBe(1);
+    expect(animation.lift(0, 19)).toBe(0);
+  });
+
+  it('never leaves a floating block or a full row, on 300 random boards', () => {
+    let seed = 1;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const cells = (count: number, filled: number) =>
+      Array.from({ length: count }, () => (random() < filled ? 'O' : '.')).join('');
+    let cleared = 0;
+    for (let i = 0; i < 300; i++) {
+      const above = Array.from({ length: 3 }, () => `${cells(3, 0.5)}....${cells(3, 0.5)}`);
+      const below = Array.from({ length: 5 }, () => `.${cells(9, 0.8)}`);
+      const { grid, result } = dropI([...above, 'TTT....TTT', ...below]);
+      if (result.clearedLines === 0) continue;
+      cleared++;
+      expect(floatingBlocks(grid)).toEqual([]);
+      expect(clearLines(grid).clearedRows).toEqual([]);
+    }
+    expect(cleared).toBeGreaterThan(250);
   });
 });
+
+/** Blocks with no path to the floor through other blocks. */
+function floatingBlocks(grid: Grid): string[] {
+  const all = new Set(grid.flatMap((row, y) => row.flatMap((cell, x) => (cell ? [`${x},${y}`] : []))));
+  const visit = (x: number, y: number) => {
+    if (!all.delete(`${x},${y}`)) return;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) visit(x + dx, y + dy);
+  };
+  for (let x = 0; x < COLS; x++) visit(x, ROWS - 1);
+  return [...all];
+}
