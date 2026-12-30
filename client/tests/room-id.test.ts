@@ -127,6 +127,16 @@ describe('creating a room', () => {
     expect(location.href).toBe(SITE);
   });
 
+  it('gives up the seat when the player uses the Back button', async () => {
+    await openApp();
+    await create();
+    FakeSocket.last.open();
+    history.replaceState(null, '', SITE);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(FakeSocket.last.sentOf('leave')).toHaveLength(1);
+    expect(find('.menu')).not.toBeNull();
+  });
+
   it.each([
     ['the server is too busy', async () => new Response(null, { status: 429 }), 'in a minute'],
     ['the server fails', async () => new Response(null, { status: 503 }), 'Try again'],

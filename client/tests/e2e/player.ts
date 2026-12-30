@@ -18,6 +18,9 @@ export class Player {
   state!: GameRoomState;
   sent: OutgoingPayload[] = [];
   received: IncomingPayload[] = [];
+  /** Times the match started or resumed, and how many of those the test has waited for. */
+  private starts = 0;
+  private startsSeen = 0;
   /** What the last placed piece should have led to, without garbage. */
   plannedBoard = '';
   readonly problems: string[] = [];
@@ -29,7 +32,10 @@ export class Player {
         const text = String(data);
         if (!text.startsWith('{')) return;
         const message = JSON.parse(text);
-        if (message.type === 'game_room_state') this.state = message;
+        if (message.type === 'game_room_state') {
+          if (message.status === 'playing' && this.state?.status !== 'playing') this.starts++;
+          this.state = message;
+        }
         if (message.type === 'error') this.problems.push(message.code);
         if (message.type !== 'session_payload') return;
         if (own) this.sent.push(message);
@@ -60,9 +66,12 @@ export class Player {
     return this.page.getByText(text).first().waitFor({ timeout });
   }
 
-  /** Waits for a countdown to start and finish. */
+  /** Waits for the match to start or resume, once for each time that happens. */
   async canPlay(): Promise<void> {
-    await this.page.waitForFunction(() => /[123]/.test(document.querySelector('.countdown')?.textContent ?? ''));
+    await until(() => this.starts > this.startsSeen, 'the match to start', 20_000);
+    this.startsSeen = this.starts;
+    // Drawing without a graphics card is slow to begin, so the countdown itself may never be seen.
+    await new Promise((resolve) => setTimeout(resolve, this.state.startsInMs ?? 0));
     await this.page.waitForFunction(() => document.querySelector('.countdown')?.textContent === '');
   }
 
