@@ -104,6 +104,8 @@ export class Player {
   async placePiece(): Promise<OutgoingPayload> {
     const last = this.results.at(-1);
     const seq = last?.seq ?? 0;
+    // The test plays faster than the server can add shapes, and keys do nothing until the page has one.
+    await until(() => shapesLeft(this.state, seq) > 7, 'more shapes');
     const { startIndex, queue } = this.state.nextShapes;
     const { actions, board } = planPiece(last?.myBoard ?? EMPTY_BOARD, queue[seq - startIndex]);
     this.plannedBoard = board;
@@ -123,6 +125,9 @@ export class Player {
     return this.page.context().close();
   }
 }
+
+const shapesLeft = ({ nextShapes }: GameRoomState, seq: number) =>
+  nextShapes.startIndex + nextShapes.queue.length - seq;
 
 export async function until<T>(get: () => T | null | false, what: string, timeoutMs = 5000): Promise<T> {
   const end = Date.now() + timeoutMs;
