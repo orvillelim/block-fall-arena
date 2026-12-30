@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from 'vitest';
-import { showResult } from './resultOverlay';
+import { showResult } from '../src/ui/resultOverlay';
 
 it.each([
   ['won', 'You won'],
