@@ -11,6 +11,7 @@ import {
   PONG,
   type ClientMessage,
   type ErrorCode,
+  type FallingPiece,
   type Join,
   type OutgoingPayload,
   type ServerMessage,
@@ -148,6 +149,8 @@ export class GameRoom extends DurableObject<Env> {
         return this.setConnection(playerId, message.status);
       case 'session_payload':
         return this.sessionPayload(ws, playerId, message);
+      case 'falling_piece':
+        return this.fallingPiece(playerId, message);
       case 'topped_out':
         return this.toppedOut(ws, playerId, message);
       case 'leave':
@@ -361,6 +364,13 @@ export class GameRoom extends DurableObject<Env> {
       if (this.now() >= this.savedAt + limits.SAVE_EVERY_MS) this.save();
       this.scheduleAlarm();
     }
+  }
+
+  /** Only for show, so it changes nothing in the room and is never saved. */
+  private fallingPiece(playerId: PlayerId, message: FallingPiece): void {
+    const { state } = this.record!;
+    if (state.status !== 'playing' || state.matchId !== message.matchId) return;
+    for (const enemy of this.socketsOf(otherPlayer(playerId))) this.send(enemy, message);
   }
 
   private toppedOut(ws: WebSocket, playerId: PlayerId, { matchId, seq }: { matchId: string; seq: number }): void {

@@ -61,6 +61,22 @@ export const IncomingPayloadSchema = z.strictObject({
 });
 export type IncomingPayload = z.infer<typeof IncomingPayloadSchema>;
 
+/**
+ * Where a player's falling piece is now. Passed on unchanged, only so the other player
+ * can watch it: it is never saved or sent again. The shape is the one at position `seq`.
+ */
+export const FallingPieceSchema = z.strictObject({
+  type: z.literal('falling_piece'),
+  matchId,
+  /** Pieces the player has locked so far. */
+  seq: count,
+  rotation: z.literal([0, 1, 2, 3]),
+  /** Top left of the shape's box, which can be partly outside the board. */
+  x: z.number().int().min(-2).max(9),
+  y: z.number().int().min(-4).max(19),
+});
+export type FallingPiece = z.infer<typeof FallingPieceSchema>;
+
 export const JoinSchema = z.strictObject({
   type: z.literal('join'),
   version: count,
@@ -79,6 +95,7 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ready') }),
   z.strictObject({ type: z.literal('connection'), status: ConnectionSchema }),
   OutgoingPayloadSchema,
+  FallingPieceSchema,
   /** `seq` is the last piece locked, or 0. */
   z.strictObject({ type: z.literal('topped_out'), matchId, seq: count }),
   z.strictObject({ type: z.literal('leave') }),
@@ -98,6 +115,7 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 export const ServerMessageSchema = z.discriminatedUnion('type', [
   GameRoomStateSchema,
   IncomingPayloadSchema,
+  FallingPieceSchema,
   z.strictObject({
     type: z.literal('joined'),
     playerId: PlayerIdSchema,

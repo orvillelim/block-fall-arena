@@ -76,6 +76,18 @@ describe('shapes', () => {
     game.update(1);
     expect(game.board.piece?.shape).toBe('T');
   });
+
+  it('can be seen one ahead, starting with the first', () => {
+    const shapes: ShapeName[] = ['O', 'T'];
+    const game = new Game({ shapeAt: (index) => shapes[index] ?? null });
+    expect(game.nextShape).toBe('O');
+    game.start();
+    expect(game.nextShape).toBe('T');
+    press(game, 'hardDrop');
+    expect(game.nextShape).toBeNull();
+    shapes.push('I');
+    expect(game.nextShape).toBe('I');
+  });
 });
 
 describe('snapshot', () => {

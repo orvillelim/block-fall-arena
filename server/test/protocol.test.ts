@@ -10,6 +10,7 @@ const payload = {
   currentClearedLines: 1,
   myBoard: '.'.repeat(190) + 'IOTSZJLX..',
 };
+const falling = { type: 'falling_piece', matchId: 'm1', seq: 0, rotation: 3, x: -2, y: -1 };
 const accepts = (message: unknown) => ClientMessageSchema.safeParse(message).success;
 
 describe('client messages', () => {
@@ -19,6 +20,7 @@ describe('client messages', () => {
     { type: 'ready' },
     { type: 'connection', status: 'disconnected' },
     payload,
+    falling,
     { type: 'topped_out', matchId: 'm1', seq: 0 },
     { type: 'leave' },
   ])('accepts $type', (message) => expect(accepts(message)).toBe(true));
@@ -36,6 +38,10 @@ describe('client messages', () => {
     ['a board that is too long', { ...payload, myBoard: '.'.repeat(201) }],
     ['a board with unknown squares', { ...payload, myBoard: 'x'.repeat(200) }],
     ['an enemy board', { ...payload, enemyBoard: '.'.repeat(200) }],
+    ['a piece far outside the board', { ...falling, x: 10 }],
+    ['a piece below the board', { ...falling, y: 20 }],
+    ['a fifth rotation', { ...falling, rotation: 4 }],
+    ['a piece between squares', { ...falling, y: 0.5 }],
     ['a missing field', { ...payload, seq: undefined }],
     ['an empty name', { type: 'join', version: 1, name: '   ' }],
     ['a long name', { type: 'join', version: 1, name: 'x'.repeat(17) }],

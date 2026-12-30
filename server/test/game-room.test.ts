@@ -130,6 +130,23 @@ describe('a match', () => {
     expect(one.received.some(({ type }) => type === 'session_payload')).toBe(false);
   });
 
+  it('shows a falling piece to the other player only, and not from an old match or during a pause', async () => {
+    const { one, two, matchId } = await startMatch();
+    const falling = { type: 'falling_piece', matchId, seq: 0, rotation: 1, x: 3, y: 7 };
+    one.send({ ...falling, matchId: 'old-match' });
+    one.send(falling);
+    expect(await two.next('falling_piece')).toEqual(falling);
+
+    one.send({ type: 'connection', status: 'disconnected' });
+    await two.state('connection_error');
+    one.send(falling);
+    await one.settle();
+    await two.settle();
+    const pieces = (client: TestClient) => client.received.filter(({ type }) => type === 'falling_piece');
+    expect(pieces(two)).toHaveLength(1);
+    expect(pieces(one)).toEqual([]);
+  });
+
   it('ignores repeats and old matches, and asks for missing payloads', async () => {
     const { one, two, matchId } = await startMatch();
     one.lock(matchId, 1, { score: 100, lines: 1 });

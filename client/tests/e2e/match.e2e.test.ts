@@ -50,8 +50,20 @@ it('plays a match from the invite to a rematch', async () => {
   const { ana, ben } = await startMatch();
   const { matchId } = ana.state;
 
+  // Ben sees Ana's piece move before it locks, and the shape after it.
+  await until(() => ben.enemyPieces.length > 0, 'Ana’s piece');
+  const before = await enemyBoardOf(ben);
+  const { x } = ben.enemyPieces.at(-1)!;
+  await ana.page.keyboard.press('ArrowLeft');
+  await until(() => ben.enemyPieces.at(-1)!.x === x - 1, 'Ana’s move');
+  await expect.poll(async () => (await enemyBoardOf(ben)).equals(before)).toBe(false);
+  expect(ana.results).toEqual([]);
+  const next = `Next shape: ${ana.state.nextShapes.queue[1]}`;
+  await ben.page.locator('.opponent').getByLabel(next, { exact: true }).waitFor();
+  await ana.page.locator('.you').getByLabel(next, { exact: true }).waitFor();
+  await ana.page.keyboard.press('ArrowRight');
+
   // Ana stacks until one piece clears several lines.
-  const emptyBoard = await enemyBoardOf(ben);
   let attack = await ana.placePiece();
   while (attack.currentClearedLines < 2 && attack.seq < 40) attack = await ana.placePiece();
   expect(attack.currentClearedLines).toBeGreaterThanOrEqual(2);
@@ -60,7 +72,6 @@ it('plays a match from the invite to a rematch', async () => {
   const news = await until(() => ben.received.find(({ seq }) => seq === attack.seq) ?? null, 'Ana’s result');
   expect(news.enemyBoard).toBe(attack.myBoard);
   await ben.page.locator('.opponent .score').getByText(attack.myScore.toLocaleString('en')).waitFor();
-  expect((await enemyBoardOf(ben)).equals(emptyBoard)).toBe(false);
   await ben.page.locator('.garbage-bar').waitFor();
   await ben.placePiece();
   const rows = garbageRows(ben.results.at(-1)!.myBoard);
@@ -69,14 +80,14 @@ it('plays a match from the invite to a rematch', async () => {
   await until(() => ana.received.at(-1)?.enemyBoard === ben.results.at(-1)!.myBoard, 'Ben’s board');
 
   // Ben reloads the page. Ana waits, and he goes on where he was.
-  const before = ben.results.at(-1)!;
+  const last = ben.results.at(-1)!;
   await ben.page.reload();
   await ana.sees('Ben is away.');
   await Promise.all([ana.canPlay(), ben.canPlay()]);
-  const next = await ben.placePiece();
-  expect(next.seq).toBe(before.seq + 1);
+  const placed = await ben.placePiece();
+  expect(placed.seq).toBe(last.seq + 1);
   // The plan starts from the board before the reload, so a match means nothing was lost.
-  expect(next.myBoard).toBe(ben.plannedBoard);
+  expect(placed.myBoard).toBe(ben.plannedBoard);
   expect(ben.state.matchId).toBe(matchId);
 
   await ben.topOut();

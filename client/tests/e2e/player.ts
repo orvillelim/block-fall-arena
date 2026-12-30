@@ -1,6 +1,6 @@
 /** A player in a real browser, who plays with the keyboard. */
 import type { Browser, Page } from 'playwright';
-import type { IncomingPayload, OutgoingPayload } from '../../../shared/src/protocol';
+import type { FallingPiece, IncomingPayload, OutgoingPayload } from '../../../shared/src/protocol';
 import type { GameRoomState } from '../../../shared/src/room-state';
 import type { Action } from '../../src/game/main';
 import { planPiece } from './plan';
@@ -18,6 +18,8 @@ export class Player {
   state!: GameRoomState;
   sent: OutgoingPayload[] = [];
   received: IncomingPayload[] = [];
+  /** Where the enemy's falling piece was, each time that arrived. */
+  enemyPieces: FallingPiece[] = [];
   /** Times the match started or resumed, and how many of those the test has waited for. */
   private starts = 0;
   private startsSeen = 0;
@@ -40,6 +42,7 @@ export class Player {
           this.state = message;
         }
         if (message.type === 'error') this.problems.push(message.code);
+        if (message.type === 'falling_piece' && !own) this.enemyPieces.push(message);
         if (message.type !== 'session_payload') return;
         if (own) this.sent.push(message);
         else this.received.push(message);
