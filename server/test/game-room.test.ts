@@ -197,6 +197,42 @@ describe('a match', () => {
   });
 });
 
+describe('two matches at once', () => {
+  it('keeps payloads, scores, pauses and results in their own room', async () => {
+    const [a, b] = await Promise.all([startMatch(), startMatch()]);
+    expect(a.roomId).not.toBe(b.roomId);
+    expect(a.matchId).not.toBe(b.matchId);
+
+    // The same seq in both rooms, with different results.
+    a.one.lock(a.matchId, 1, { score: 100, lines: 1 });
+    b.one.lock(b.matchId, 1, { score: 800, lines: 4 });
+    expect(await a.two.next('session_payload')).toMatchObject({ matchId: a.matchId, enemyScore: 100 });
+    expect(await b.two.next('session_payload')).toMatchObject({ matchId: b.matchId, enemyScore: 800 });
+
+    // One match pauses and ends while the other goes on.
+    a.two.close();
+    await a.one.state('connection_error');
+    b.two.lock(b.matchId, 1, { ackSeq: 1, score: 300, lines: 2 });
+    expect(await b.one.next('session_payload')).toMatchObject({ matchId: b.matchId, enemyScore: 300 });
+    a.one.send({ type: 'topped_out', matchId: a.matchId, seq: 1 });
+    expect((await a.one.state('finished')).players.player1!.score).toBe(100);
+
+    // A token from one room is worth nothing in the other.
+    const intruder = await TestClient.open(b.roomId);
+    intruder.send({ type: 'join', version: 1, name: 'Two', token: a.two.token });
+    expect((await intruder.next('error')).code).toBe('room_full');
+
+    await Promise.all([b.one.settle(), b.two.settle()]);
+    for (const client of [b.one, b.two]) {
+      const states = client.received.filter((message) => message.type === 'game_room_state');
+      expect(states.every(({ roomId }) => roomId === b.roomId)).toBe(true);
+      expect(states.at(-1)!.status).toBe('playing');
+      const payloads = client.received.filter((message) => message.type === 'session_payload');
+      expect(payloads.map(({ matchId }) => matchId)).toEqual([b.matchId]);
+    }
+  });
+});
+
 describe('disconnecting', () => {
   it('pauses, delivers what was missed, and resumes only when the player says so', async () => {
     const { roomId, one, two, matchId } = await startMatch();
