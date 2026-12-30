@@ -45,6 +45,14 @@ interface Traffic {
   asked?: { afterSeq: number; at: number };
 }
 
+interface JoinCredentials {
+  /** Sent to a new player, and never saved. */
+  token: string;
+  tokenHash: string;
+  /** Hash of the token the player sent, if they are coming back. */
+  givenHash: string | null;
+}
+
 const both = <T>(make: () => T): PerPlayer<T> => ({ player1: make(), player2: make() });
 
 /** One room: its connections and the only trusted copy of its state. */
@@ -98,17 +106,12 @@ export class GameRoom extends DurableObject<Env> {
       this.badMessage(ws);
       return;
     }
-    if (message.type !== 'join') {
+    if (message.type === 'join') {
+      const credentials = await prepareJoin(message);
+      this.guard(() => this.join(ws, message, credentials));
+    } else {
       this.guard(() => this.handle(ws, message));
-      return;
     }
-    // Hashing is async. Doing it first means nothing can change halfway through joining.
-    const token = randomHex(32);
-    const [tokenHash, givenHash] = await Promise.all([
-      hash(token),
-      message.token === undefined ? null : hash(message.token),
-    ]);
-    this.guard(() => this.join(ws, message, { token, tokenHash, givenHash }));
   }
 
   override webSocketClose(ws: WebSocket): void {
@@ -157,7 +160,7 @@ export class GameRoom extends DurableObject<Env> {
   private join(
     ws: WebSocket,
     message: Join,
-    { token, tokenHash, givenHash }: { token: string; tokenHash: string; givenHash: string | null },
+    { token, tokenHash, givenHash }: JoinCredentials,
   ): void {
     // It can close while the token is being hashed. A seat given to it now would never be freed.
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -710,6 +713,26 @@ function parseMessage(data: string | ArrayBuffer): ClientMessage | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Makes the token for a new seat, and hashes the one a returning player sent.
+ *
+ * Why hash: a token works like a password for a seat. Only its hash is saved, so
+ * nobody who reads the saved room can use it to take a player's seat. To check a
+ * returning player, the room compares hashes.
+ *
+ * Why here, before `join`: hashing is async, and other messages can arrive while it
+ * runs. With it already done, `join` never has to wait, so nothing can change the
+ * room halfway through, such as two players taking the same seat.
+ */
+async function prepareJoin(message: Join): Promise<JoinCredentials> {
+  const token = randomHex(32);
+  const [tokenHash, givenHash] = await Promise.all([
+    hash(token),
+    message.token === undefined ? null : hash(message.token),
+  ]);
+  return { token, tokenHash, givenHash };
 }
 
 function randomHex(bytes: number): string {
