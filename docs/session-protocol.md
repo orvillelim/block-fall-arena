@@ -18,6 +18,8 @@ Clients run their own game. The Worker owns `GameRoomState` and routes each `Ses
 3. Send `join`. The server answers with `joined`, then `game_room_state`.
 4. Send the text `ping` every 2 seconds. The server answers `pong`. After 5 seconds of silence during a match, the player counts as disconnected.
 
+Each IP address can create 10 rooms and open 60 connections per minute. Past that, the server answers `429`. A browser can't read that answer for a WebSocket, so the client treats it as a lost connection and tries again.
+
 Messages are JSON text, up to 4,096 characters. Unknown fields are rejected.
 
 ## GameRoomState

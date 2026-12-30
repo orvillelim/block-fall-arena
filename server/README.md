@@ -1,8 +1,8 @@
 # Server
 
-The multiplayer server: a Cloudflare Worker, with one Durable Object per room. It creates rooms, routes each player's results to the other, and handles pausing and reconnecting. It doesn't run the game; each client does that for itself.
+The multiplayer server: a Cloudflare Worker, with one Durable Object per room. It serves the game page, creates rooms, routes each player's results to the other, and handles pausing and reconnecting. It doesn't run the game; each client does that for itself.
 
-How the client and server talk is described in [`docs/session-protocol.md`](../docs/session-protocol.md).
+How the client and server talk is described in [`docs/session-protocol.md`](../docs/session-protocol.md). Putting it online is described in [`docs/deploy.md`](../docs/deploy.md).
 
 ## Folders
 
@@ -34,7 +34,7 @@ The page sends `/api` and `/ws` on to the server at `localhost:8797`.
 |---|---|
 | `npm run typecheck` | Types, in both projects |
 | `npm run test` | Server and client tests |
-| `npm run test:e2e` | A full match between two browsers and the real local server |
+| `npm run test:e2e` | A full match between two browsers, with the built page served by the Worker |
 | `npm run build` | The page, and a trial build of the Worker |
 
 The browser tests need Chromium: `npx --prefix client playwright install chromium`.

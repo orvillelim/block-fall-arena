@@ -1,5 +1,5 @@
 {
-  "name": "tetris-arena",
+  "name": "blockfall-arena",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,8 @@
     "dev:server": "npm run dev --prefix server",
     "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix client",
     "test": "npm run test --prefix server && npm run test --prefix client",
-    "test:e2e": "npm run test:e2e --prefix client",
-    "build": "npm run build --prefix client && npm run build --prefix server"
+    "test:e2e": "npm run build --prefix client && npm run test:e2e --prefix client",
+    "build": "npm run build --prefix client && npm run build --prefix server",
+    "deploy": "npm run typecheck && npm run test && npm run test:e2e && npm run build && npm run deploy --prefix server"
   }
 }

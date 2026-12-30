@@ -7,8 +7,15 @@ type MessageOf<T extends ServerMessage['type']> = Extract<ServerMessage, { type:
 
 export const EMPTY_BOARD = '.'.repeat(200);
 
+let addresses = 0;
+/** Each request comes from someone else, so tests don't run into the rate limits. */
+export const fromNewAddress = () => ({ 'CF-Connecting-IP': `test-${addresses++}` });
+
 export async function createRoom(): Promise<string> {
-  const response = await exports.default.fetch('https://game.test/api/rooms', { method: 'POST' });
+  const response = await exports.default.fetch('https://game.test/api/rooms', {
+    method: 'POST',
+    headers: fromNewAddress(),
+  });
   return ((await response.json()) as { roomId: string }).roomId;
 }
 
@@ -44,7 +51,7 @@ export class TestClient {
 
   static async open(roomId: string): Promise<TestClient> {
     const response = await exports.default.fetch(`https://game.test/ws/${roomId}`, {
-      headers: { Upgrade: 'websocket' },
+      headers: { Upgrade: 'websocket', ...fromNewAddress() },
     });
     return new TestClient(response.webSocket!);
   }

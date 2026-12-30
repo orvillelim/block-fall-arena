@@ -4,6 +4,10 @@ import { z } from 'zod';
 /** Zod is only installed in this folder, so anyone who needs it gets the same copy. */
 export { z };
 
+// Zod can build faster code as it runs, but the page's security policy forbids that.
+// Has to come before the first schema.
+z.config({ jitless: true });
+
 /** Raised when a change would break older clients. */
 export const PROTOCOL_VERSION = 1;
 
