@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createRoomId, parseRoomId, roomParam, roomUrl } from '../src/services/room';
+import { createRoomId } from '../../shared/src/room-id';
+import { parseRoomId, roomParam, roomUrl } from '../src/util';
+import { FakeSocket } from './helpers/fakeSocket';
 
 const SITE = 'http://localhost:3000/';
 
@@ -41,10 +43,23 @@ function join(text: string): void {
   find('.menu form').dispatchEvent(new Event('submit', { cancelable: true }));
 }
 
+/** Clicks Create and waits for the server's answer. */
+async function create(): Promise<string> {
+  find('.create').click();
+  await vi.waitFor(() => expect(roomShown()).not.toBeNull());
+  return roomShown()!;
+}
+
+let answer: () => Promise<Response>;
 let copyLink: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
 beforeEach(() => {
   copyLink = vi.fn(async () => {});
   vi.stubGlobal('navigator', { clipboard: { writeText: copyLink } });
+  vi.stubGlobal('WebSocket', FakeSocket);
+  answer = async () => Response.json({ roomId: createRoomId() }, { status: 201 });
+  vi.stubGlobal('fetch', () => answer());
+  sessionStorage.clear();
+  FakeSocket.all = [];
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -83,9 +98,9 @@ describe('room ID text', () => {
 describe('creating a room', () => {
   it('shows the same ID in the lobby, the address and the invite link', async () => {
     await openApp();
-    find('.create').click();
-    const id = roomShown()!;
+    const id = await create();
     expect(parseRoomId(id)).toBe(id);
+    expect(FakeSocket.last.url).toMatch(new RegExp(`/ws/${id}$`));
     expect(location.href).toBe(`${SITE}?room=${id}`);
 
     find('.invite-button').click();
@@ -96,6 +111,7 @@ describe('creating a room', () => {
   it('shows the link to copy by hand when copying is blocked', async () => {
     copyLink.mockRejectedValue(new Error('blocked'));
     await openApp(`${SITE}?room=ABCDEF`);
+    find('form').dispatchEvent(new Event('submit', { cancelable: true }));
     const field = find<HTMLInputElement>('.invite-link');
     expect(field.hidden).toBe(true);
     find('.invite-button').click();
@@ -105,9 +121,33 @@ describe('creating a room', () => {
 
   it('goes back to a clean menu after leaving', async () => {
     await openApp();
-    find('.create').click();
+    await create();
     find('.leave').click();
     expect(find('.menu')).not.toBeNull();
+    expect(location.href).toBe(SITE);
+  });
+
+  it('gives up the seat when the player uses the Back button', async () => {
+    await openApp();
+    await create();
+    FakeSocket.last.open();
+    history.replaceState(null, '', SITE);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(FakeSocket.last.sentOf('leave')).toHaveLength(1);
+    expect(find('.menu')).not.toBeNull();
+  });
+
+  it.each([
+    ['the server is too busy', async () => new Response(null, { status: 429 }), 'in a minute'],
+    ['the server fails', async () => new Response(null, { status: 503 }), 'Try again'],
+    ['there is no connection', () => Promise.reject(new TypeError('failed')), 'Can’t reach'],
+  ])('explains when %s, and can be tried again', async (_reason, failure, text) => {
+    await openApp();
+    answer = failure;
+    find('.create').click();
+    expect(find<HTMLButtonElement>('.create').disabled).toBe(true);
+    await vi.waitFor(() => expect(error()).toContain(text));
+    expect(find<HTMLButtonElement>('.create').disabled).toBe(false);
     expect(location.href).toBe(SITE);
   });
 });
@@ -115,12 +155,19 @@ describe('creating a room', () => {
 describe('matching a room ID', () => {
   it('takes a friend to the same room by link or by typing the ID', async () => {
     await openApp();
-    find('.create').click();
-    const id = roomShown()!;
+    const id = await create();
     const link = location.href;
 
+    // A friend's browser has no seat saved. They get to pick a name before joining.
+    sessionStorage.clear();
+    FakeSocket.all = [];
     await openApp(link);
     expect(roomShown()).toBe(id);
+    expect(find('#username')).not.toBeNull();
+    expect(FakeSocket.all).toHaveLength(0);
+    find('form').dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(find('.lobby')).not.toBeNull();
+    expect(FakeSocket.all).toHaveLength(1);
 
     await openApp();
     join(id.toLowerCase());

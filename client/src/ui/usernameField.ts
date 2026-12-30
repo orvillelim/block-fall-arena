@@ -1,4 +1,5 @@
-import { generateUsername, loadUsername, MAX_USERNAME_LENGTH, parseUsername, saveUsername } from '../services/username';
+import { MAX_NAME_LENGTH } from '../../../shared/src/protocol';
+import { generateUsername, loadUsername, parseUsername, saveUsername } from '../util';
 
 /** An editable name that saves itself, with a button for a new random one. */
 export function createUsernameField(): HTMLElement {
@@ -7,7 +8,7 @@ export function createUsernameField(): HTMLElement {
   field.innerHTML = `
     <label for="username">Your name</label>
     <div class="field-row">
-      <input id="username" type="text" maxlength="${MAX_USERNAME_LENGTH}" autocomplete="off" spellcheck="false" />
+      <input id="username" type="text" maxlength="${MAX_NAME_LENGTH}" autocomplete="off" spellcheck="false" />
       <button type="button" class="button quiet">New name</button>
     </div>`;
 

@@ -31,6 +31,12 @@ const seq = z.number().int().positive();
 const matchId = z.string().max(64);
 const clearedLines = z.number().int().min(0).max(4);
 
+/**
+ * A board as text: 20 rows of 10 squares, from the top. A letter is a block of
+ * that shape, X is garbage and "." is empty. The falling piece isn't included.
+ */
+const board = z.string().regex(/^[.IOTSZJLX]{200}$/);
+
 /** What a client sends each time one of its pieces locks. */
 export const OutgoingPayloadSchema = z.strictObject({
   type: z.literal('session_payload'),
@@ -40,6 +46,7 @@ export const OutgoingPayloadSchema = z.strictObject({
   ackSeq: count,
   myScore: count,
   currentClearedLines: clearedLines,
+  myBoard: board,
 });
 export type OutgoingPayload = z.infer<typeof OutgoingPayloadSchema>;
 
@@ -50,6 +57,7 @@ export const IncomingPayloadSchema = z.strictObject({
   seq,
   enemyScore: count,
   enemyClearedLines: clearedLines,
+  enemyBoard: board,
 });
 export type IncomingPayload = z.infer<typeof IncomingPayloadSchema>;
 

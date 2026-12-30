@@ -4,6 +4,15 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   // three.js alone is over Vite's default 500 kB warning.
   build: { chunkSizeWarningLimit: 900 },
+  server: {
+    // The page and the game server share one address, as they will once deployed.
+    proxy: {
+      '/api': 'http://localhost:8797',
+      '/ws': { target: 'ws://localhost:8797', ws: true },
+    },
+    // Vite only serves files from this folder unless told otherwise.
+    fs: { allow: ['.', '../shared'] },
+  },
   test: {
     projects: [
       {
@@ -11,7 +20,15 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['tests/**/*.test.ts'],
-          exclude: ['tests/**/*.browser.test.ts'],
+          exclude: ['tests/**/*.browser.test.ts', 'tests/e2e/**'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // Two browsers and the real game server. Starts everything itself.
+          name: 'e2e',
+          include: ['tests/e2e/**/*.e2e.test.ts'],
         },
       },
       {

@@ -12,3 +12,6 @@ export const MAX_LOCK_RESETS = 15;
 
 /** Points for clearing 0, 1, 2, 3 or 4 rows with one piece. */
 export const LINE_POINTS = [0, 100, 300, 500, 800] as const;
+
+/** Garbage rows the other player gets for clearing 0, 1, 2, 3 or 4 rows with one piece. */
+export const LINE_GARBAGE = [0, 0, 1, 2, 4] as const;

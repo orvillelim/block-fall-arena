@@ -1,9 +1,11 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
-import { ServerMessageSchema, type ServerMessage } from '../src/shared/protocol';
-import type { GameRoomState } from '../src/shared/room-state';
+import { ServerMessageSchema, type ServerMessage } from '../../shared/src/protocol';
+import type { GameRoomState } from '../../shared/src/room-state';
 
 type MessageOf<T extends ServerMessage['type']> = Extract<ServerMessage, { type: T }>;
+
+export const EMPTY_BOARD = '.'.repeat(200);
 
 export async function createRoom(): Promise<string> {
   const response = await exports.default.fetch('https://game.test/api/rooms', { method: 'POST' });
@@ -92,7 +94,11 @@ export class TestClient {
     await until(() => this.received.slice(from).find(({ type }) => type === 'error') ?? null, 'settle');
   }
 
-  lock(matchId: string, seq: number, more: { ackSeq?: number; score?: number; lines?: number } = {}): void {
+  lock(
+    matchId: string,
+    seq: number,
+    more: { ackSeq?: number; score?: number; lines?: number; board?: string } = {},
+  ): void {
     this.send({
       type: 'session_payload',
       matchId,
@@ -100,6 +106,7 @@ export class TestClient {
       ackSeq: more.ackSeq ?? 0,
       myScore: more.score ?? 0,
       currentClearedLines: more.lines ?? 0,
+      myBoard: more.board ?? EMPTY_BOARD,
     });
   }
 }

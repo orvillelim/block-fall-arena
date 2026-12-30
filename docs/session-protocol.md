@@ -1,6 +1,6 @@
 # Session protocol
 
-How the client and the server talk during a two-player match. The schemas are in `server/src/shared/`; if this page and the schemas disagree, the schemas are right.
+How the client and the server talk during a two-player match. The schemas are in `shared/src/`; if this page and the schemas disagree, the schemas are right.
 
 There are two main objects:
 
@@ -69,13 +69,13 @@ There are always at least 14 shapes past the leading player. `startIndex` moves 
 Sent each time a piece locks, even if it cleared nothing.
 
 ```json
-{ "type": "session_payload", "matchId": "m1", "seq": 41, "ackSeq": 37, "myScore": 1200, "currentClearedLines": 2 }
+{ "type": "session_payload", "matchId": "m1", "seq": 41, "ackSeq": 37, "myScore": 1200, "currentClearedLines": 2, "myBoard": "…200 characters…" }
 ```
 
 The other player receives:
 
 ```json
-{ "type": "session_payload", "matchId": "m1", "seq": 41, "enemyScore": 1200, "enemyClearedLines": 2 }
+{ "type": "session_payload", "matchId": "m1", "seq": 41, "enemyScore": 1200, "enemyClearedLines": 2, "enemyBoard": "…200 characters…" }
 ```
 
 | Field | Meaning |
@@ -84,8 +84,35 @@ The other player receives:
 | `ackSeq` | `seq` of the newest payload received from the enemy, or 0 |
 | `myScore` / `enemyScore` | Total score |
 | `currentClearedLines` / `enemyClearedLines` | Lines cleared by this piece, 0 to 4 |
+| `myBoard` / `enemyBoard` | The sender's board after this piece. See [Boards](#boards) |
 
-Each client works out its own garbage from `enemyClearedLines`.
+### Boards
+
+A board is exactly 200 characters: 20 rows of 10 squares, starting at the top left.
+
+| Character | Meaning |
+|---|---|
+| `.` | Empty |
+| `I` `O` `T` `S` `Z` `J` `L` | A block of that shape |
+| `X` | Garbage |
+
+It is the board once lines are cleared and garbage is added. The falling piece isn't included, so the enemy's board changes once per piece.
+
+### Garbage
+
+Each client works out its own garbage from `enemyClearedLines`. The server has no part in it.
+
+| Lines cleared with one piece | Garbage rows |
+|---|---|
+| 1 | 0 |
+| 2 | 1 |
+| 3 | 2 |
+| 4 | 4 |
+
+- New rows wait until the player's current piece locks. Then they push in from the bottom.
+- Lines that piece clears first cancel waiting rows, using the same table. The enemy still gets the full attack.
+- Every row has one gap, in a random column. Filling it clears the row like any other.
+- Blocks pushed off the top lose the match.
 
 ### Routing
 
@@ -165,5 +192,5 @@ Each client works out its own garbage from `enemyClearedLines`.
 
 ## Not sent
 
-- **The enemy's board.** Only the name, score and cleared lines are available.
-- **Your own board.** The server doesn't have it. To survive a page reload, the client must save its game in `sessionStorage`. If it can't restore the game, it should send `leave`.
+- **The enemy's falling piece.** Only their locked blocks are sent.
+- **Your own board.** The server only keeps it until the other player has it. To survive a page reload, the client must save its game in `sessionStorage`. If it can't restore the game, it should send `leave`.

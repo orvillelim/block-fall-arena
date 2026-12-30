@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { topUpShapes } from '../src/shape-queue';
-import type { Shape } from '../src/shared/room-state';
+import type { Shape } from '../../shared/src/room-state';
 
 it('deals sets of seven, keeps 14 ahead, and never changes a shape already dealt', () => {
   const shapes = { startIndex: 0, queue: [] as Shape[] };

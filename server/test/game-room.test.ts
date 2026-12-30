@@ -116,13 +116,15 @@ describe('a match', () => {
 
   it('routes a payload to the other player only', async () => {
     const { one, two, matchId } = await startMatch();
-    one.lock(matchId, 1, { score: 300, lines: 2 });
+    const board = '.'.repeat(180) + 'XXXX.XXXXXTTT.......';
+    one.lock(matchId, 1, { score: 300, lines: 2, board });
     expect(await two.next('session_payload')).toEqual({
       type: 'session_payload',
       matchId,
       seq: 1,
       enemyScore: 300,
       enemyClearedLines: 2,
+      enemyBoard: board,
     });
     await one.settle();
     expect(one.received.some(({ type }) => type === 'session_payload')).toBe(false);
@@ -240,12 +242,17 @@ describe('disconnecting', () => {
     const paused = await one.state('connection_error');
     expect(paused.players.player2!.connection).toBe('disconnected');
     expect(paused.reconnectWithinMs).toBeGreaterThan(59_000);
-    one.lock(matchId, 1, { score: 800, lines: 4 });
+    const board = '.'.repeat(199) + 'T';
+    one.lock(matchId, 1, { score: 800, lines: 4, board });
     await one.settle();
 
     const back = await TestClient.join(roomId, { name: 'Two', token: two.token, ackSeq: 0 });
     expect(back.joined).toMatchObject({ playerId: 'player2', lastSeq: 0 });
-    expect(await back.next('session_payload')).toMatchObject({ seq: 1, enemyClearedLines: 4 });
+    expect(await back.next('session_payload')).toMatchObject({
+      seq: 1,
+      enemyClearedLines: 4,
+      enemyBoard: board,
+    });
     expect(back.received.some((m) => m.type === 'game_room_state' && m.status === 'playing')).toBe(false);
 
     back.send({ type: 'connection', status: 'connected' });

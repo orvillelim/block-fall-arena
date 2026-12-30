@@ -1,13 +1,15 @@
 import { DISPLAY_NAME } from '../config';
-import { parseRoomId, ROOM_ID_LENGTH } from '../services/room';
+import { ROOM_ID_LENGTH } from '../../../shared/src/room-id';
+import { parseRoomId } from '../util';
 import { createBackdrop } from './backdrop';
 import { setColorLetters } from './colorLetters';
 import { createUsernameField } from './usernameField';
 
 export interface MenuOptions {
-  /** A problem to show next to the room ID field, such as a bad invite link. */
+  /** A problem to show, such as a bad invite link or a room that has closed. */
   error?: string;
-  onCreate(): void;
+  /** An error it throws is shown to the player. */
+  onCreate(): Promise<void>;
   onJoin(roomId: string): void;
 }
 
@@ -31,15 +33,26 @@ export function showMenu(root: HTMLElement, { error, onCreate, onJoin }: MenuOpt
 
   setColorLetters(screen.querySelector('.title')!, DISPLAY_NAME);
   screen.querySelector('.menu-actions')!.prepend(createUsernameField());
-  screen.querySelector('.create')!.addEventListener('click', onCreate);
 
   const input = screen.querySelector<HTMLInputElement>('#room-id')!;
   const message = screen.querySelector('.error')!;
-  const showError = (text: string) => {
+  const showError = (text: string, isAboutInput = text !== '') => {
     message.textContent = text;
-    input.setAttribute('aria-invalid', String(text !== ''));
+    input.setAttribute('aria-invalid', String(isAboutInput));
   };
-  if (error) showError(error);
+  if (error) showError(error, false);
+
+  const create = screen.querySelector<HTMLButtonElement>('.create')!;
+  create.addEventListener('click', async () => {
+    create.disabled = true;
+    showError('');
+    try {
+      await onCreate();
+    } catch (problem) {
+      showError((problem as Error).message, false);
+      create.disabled = false;
+    }
+  });
 
   input.addEventListener('input', () => {
     const cursor = input.selectionStart;

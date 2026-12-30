@@ -1,4 +1,4 @@
-import { createRoomId, isRoomId } from './shared/room-id';
+import { createRoomId, isRoomId } from '../../shared/src/room-id';
 
 export { GameRoom } from './game-room';
 
