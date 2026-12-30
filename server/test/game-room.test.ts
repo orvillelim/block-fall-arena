@@ -1,6 +1,6 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
-import { advance, createRoom, roomStub, startMatch, TestClient } from './helpers';
+import { advance, createRoom, EMPTY_BOARD, roomStub, startMatch, TestClient } from './helpers';
 
 const MINUTE = 60_000;
 const alarm = (roomId: string) => runDurableObjectAlarm(roomStub(roomId));
@@ -83,6 +83,44 @@ describe('joining', () => {
     const state = await one.state('waiting');
     expect(state.players.player1).not.toBeNull();
     expect(state.players.player2).toBeNull();
+  });
+});
+
+describe('coming back after pressing ready', () => {
+  it('starts the match if the other player is ready too', async () => {
+    const roomId = await createRoom();
+    const one = await TestClient.join(roomId);
+    const two = await TestClient.join(roomId);
+    two.send({ type: 'ready' });
+    await one.state('ready', ({ players }) => players.player2!.ready);
+    two.close();
+    await one.state('ready', ({ players }) => players.player2!.connection === 'disconnected');
+    one.send({ type: 'ready' });
+    await one.state('ready', ({ players }) => players.player1!.ready);
+    const again = await TestClient.join(roomId, { token: two.token });
+    const { matchId } = await one.state('playing');
+    expect((await again.state('playing')).matchId).toBe(matchId);
+  });
+
+  it('starts a rematch from nothing', async () => {
+    const { roomId, one, two, matchId } = await startMatch();
+    two.lock(matchId, 1, { score: 100, board: `${'.'.repeat(199)}T` });
+    two.send({ type: 'topped_out', matchId, seq: 1 });
+    await one.state('finished');
+    two.send({ type: 'ready' });
+    await one.state('finished', ({ players }) => players.player2!.ready);
+    two.close();
+    await one.state('finished', ({ players }) => players.player2!.connection === 'disconnected');
+    one.send({ type: 'ready' });
+    await one.state('finished', ({ players }) => players.player1!.ready);
+    const again = await TestClient.join(roomId, { token: two.token });
+    const state = await again.state('playing');
+    expect(state.matchId).not.toBe(matchId);
+    expect(state.players.player2!.score).toBe(0);
+    expect(again.joined).toMatchObject({
+      lastSeq: 0,
+      resume: { myBoard: EMPTY_BOARD, enemyBoard: EMPTY_BOARD, enemySeq: 0 },
+    });
   });
 });
 

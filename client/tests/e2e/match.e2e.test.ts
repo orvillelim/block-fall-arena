@@ -1,53 +1,28 @@
-import { chromium, type Browser } from 'playwright';
+import type { Browser } from 'playwright';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
 import { garbageForLines } from '../../src/game/scoring';
-import { Player, until } from './player';
-import { Servers, SITE } from './servers';
+import { Player, startMatch, until } from './player';
+import { openBrowser, Servers, SITE } from './servers';
 
 let servers: Servers;
 let browser: Browser;
-let players: Player[] = [];
 
 beforeAll(async () => {
-  [servers, browser] = await Promise.all([
-    Servers.start(),
-    chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] }),
-  ]);
+  [servers, browser] = await Promise.all([Servers.start(), openBrowser()]);
 }, 60_000);
 afterEach(async () => {
-  await Promise.all(players.map((player) => player.close()));
-  players = [];
+  await Promise.all(browser.contexts().map((context) => context.close()));
 });
 afterAll(async () => {
   await browser?.close();
   await servers?.stop();
 });
 
-/** Ana creates a room, Ben follows her link, and both get ready. */
-async function startMatch(): Promise<{ ana: Player; ben: Player }> {
-  const ana = await Player.open(browser, SITE);
-  players.push(ana);
-  await ana.setName('Ana');
-  await ana.click('Create game room');
-  await ana.sees('Waiting for opponent…');
-
-  const ben = await Player.open(browser, ana.page.url());
-  players.push(ben);
-  await ben.setName('Ben');
-  await ben.click('Join');
-  await Promise.all([ana.sees('Ben'), ben.sees('Ana')]);
-  await ana.click('Ready');
-  await ana.sees('Waiting for Ben…');
-  await ben.click('Ready');
-  await Promise.all([ana.canPlay(), ben.canPlay()]);
-  return { ana, ben };
-}
-
 const garbageRows = (board: string) => board.match(/.{10}/g)!.filter((row) => row.includes('X'));
 const enemyBoardOf = (player: Player) => player.page.locator('.opponent .board').screenshot();
 
 it('plays a match from the invite to a rematch', async () => {
-  const { ana, ben } = await startMatch();
+  const { ana, ben } = await startMatch(browser);
   const { matchId } = ana.state;
 
   // Ben sees Ana's piece move before it locks, and the shape after it.
@@ -108,10 +83,11 @@ it('plays a match from the invite to a rematch', async () => {
 }, 120_000);
 
 it('continues the match in a new tab after the old one was closed', async () => {
-  const { ana, ben } = await startMatch();
+  const { ana, ben } = await startMatch(browser);
   const { matchId } = ben.state;
   const { seq } = await ben.placePiece();
-  await ben.reopenTab();
+  await ben.page.close();
+  await ben.openTab();
   await Promise.all([ana.canPlay(), ben.canPlay()]);
   const next = await ben.placePiece();
   expect(next).toMatchObject({ matchId, seq: seq + 1, myBoard: ben.plannedBoard });
@@ -120,7 +96,6 @@ it('continues the match in a new tab after the old one was closed', async () => 
 
 it('never opens the lobby of a room that doesn’t exist', async () => {
   const ana = await Player.open(browser, SITE);
-  players.push(ana);
   // Notes every screen that opens, even for a moment.
   await ana.page.addInitScript(() => {
     const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
@@ -143,7 +118,7 @@ it('never opens the lobby of a room that doesn’t exist', async () => {
 }, 30_000);
 
 it('survives a hidden tab and a server that restarts', async () => {
-  const { ana, ben } = await startMatch();
+  const { ana, ben } = await startMatch(browser);
   await ana.placePiece();
 
   const hide = (hidden: boolean) =>

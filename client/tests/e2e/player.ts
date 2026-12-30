@@ -4,6 +4,7 @@ import type { FallingPiece, IncomingPayload, OutgoingPayload } from '../../../sh
 import type { GameRoomState } from '../../../shared/src/room-state';
 import type { Action } from '../../src/game/main';
 import { planPiece } from './plan';
+import { SITE } from './servers';
 
 const EMPTY_BOARD = '.'.repeat(200);
 const KEYS: Partial<Record<Action, string>> = {
@@ -64,12 +65,10 @@ export class Player {
     return player;
   }
 
-  /** Closes the tab, and opens the same address in a new one. */
-  async reopenTab(): Promise<void> {
+  /** Opens the same address in a new tab, and goes on there. The old tab may be closed already. */
+  async openTab(): Promise<void> {
     const url = this.page.url();
-    const context = this.page.context();
-    await this.page.close();
-    this.page = await context.newPage();
+    this.page = await this.page.context().newPage();
     this.watch(this.page);
     await this.page.goto(url);
   }
@@ -120,10 +119,30 @@ export class Player {
       await new Promise((resolve) => setTimeout(resolve, 30));
     }
   }
+}
 
-  close(): Promise<void> {
-    return this.page.context().close();
-  }
+/** Ana creates a room, and Ben follows her link. `benSite` is where he reaches the game. */
+export async function openLobby(browser: Browser, benSite = SITE): Promise<{ ana: Player; ben: Player }> {
+  const ana = await Player.open(browser, SITE);
+  await ana.setName('Ana');
+  await ana.click('Create game room');
+  await ana.sees('Waiting for opponent…');
+
+  const ben = await Player.open(browser, ana.page.url().replace(SITE, benSite));
+  await ben.setName('Ben');
+  await ben.click('Join');
+  await Promise.all([ana.sees('Ben'), ben.sees('Ana')]);
+  return { ana, ben };
+}
+
+/** The same, and then both get ready. */
+export async function startMatch(browser: Browser, benSite?: string): Promise<{ ana: Player; ben: Player }> {
+  const { ana, ben } = await openLobby(browser, benSite);
+  await ana.click('Ready');
+  await ana.sees('Waiting for Ben…');
+  await ben.click('Ready');
+  await Promise.all([ana.canPlay(), ben.canPlay()]);
+  return { ana, ben };
 }
 
 const shapesLeft = ({ nextShapes }: GameRoomState, seq: number) =>
