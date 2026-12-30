@@ -1,0 +1,62 @@
+import { DISPLAY_NAME } from '../config';
+import { parseRoomId, ROOM_ID_LENGTH } from '../services/room';
+import { createBackdrop } from './backdrop';
+import { setColorLetters } from './colorLetters';
+import { createUsernameField } from './usernameField';
+
+export interface MenuOptions {
+  /** A problem to show next to the room ID field, such as a bad invite link. */
+  error?: string;
+  onCreate(): void;
+  onJoin(roomId: string): void;
+}
+
+export function showMenu(root: HTMLElement, { error, onCreate, onJoin }: MenuOptions): void {
+  const screen = document.createElement('main');
+  screen.className = 'menu';
+  screen.innerHTML = `
+    <h1 class="title"></h1>
+    <div class="menu-actions">
+      <button type="button" class="button primary create">Create game room</button>
+      <form class="field" novalidate>
+        <label for="room-id">Enter room ID</label>
+        <div class="field-row">
+          <input id="room-id" class="room-input" type="text" maxlength="${ROOM_ID_LENGTH}"
+            autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="room-error" />
+          <button type="submit" class="button">Join</button>
+        </div>
+        <p id="room-error" class="error" role="alert"></p>
+      </form>
+    </div>`;
+
+  setColorLetters(screen.querySelector('.title')!, DISPLAY_NAME);
+  screen.querySelector('.menu-actions')!.prepend(createUsernameField());
+  screen.querySelector('.create')!.addEventListener('click', onCreate);
+
+  const input = screen.querySelector<HTMLInputElement>('#room-id')!;
+  const message = screen.querySelector('.error')!;
+  const showError = (text: string) => {
+    message.textContent = text;
+    input.setAttribute('aria-invalid', String(text !== ''));
+  };
+  if (error) showError(error);
+
+  input.addEventListener('input', () => {
+    const cursor = input.selectionStart;
+    input.value = input.value.toUpperCase();
+    input.setSelectionRange(cursor, cursor);
+    showError('');
+  });
+  screen.querySelector('form')!.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const roomId = parseRoomId(input.value);
+    if (roomId) {
+      onJoin(roomId);
+    } else {
+      showError(`Room IDs are ${ROOM_ID_LENGTH} letters, like QKRTAB.`);
+      input.focus();
+    }
+  });
+
+  root.append(createBackdrop(), screen);
+}
