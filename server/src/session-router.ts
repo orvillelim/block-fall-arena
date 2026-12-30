@@ -18,6 +18,7 @@ export function routePayload(match: PrivateMatch, sender: PlayerId, message: Out
     seq: message.seq,
     enemyScore: message.myScore,
     enemyClearedLines: message.currentClearedLines,
+    enemyBoard: message.myBoard,
   };
   match.lastSeq[sender] = message.seq;
   match.undelivered[otherPlayer(sender)].push(payload);

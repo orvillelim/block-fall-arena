@@ -8,6 +8,7 @@ const payload = {
   ackSeq: 0,
   myScore: 100,
   currentClearedLines: 1,
+  myBoard: '.'.repeat(190) + 'IOTSZJLX..',
 };
 const accepts = (message: unknown) => ClientMessageSchema.safeParse(message).success;
 
@@ -31,6 +32,10 @@ describe('client messages', () => {
     ['text for a number', { ...payload, currentClearedLines: '1' }],
     ['five lines', { ...payload, currentClearedLines: 5 }],
     ['a negative score', { ...payload, myScore: -1 }],
+    ['a board that is too short', { ...payload, myBoard: '.'.repeat(199) }],
+    ['a board that is too long', { ...payload, myBoard: '.'.repeat(201) }],
+    ['a board with unknown squares', { ...payload, myBoard: 'x'.repeat(200) }],
+    ['an enemy board', { ...payload, enemyBoard: '.'.repeat(200) }],
     ['a missing field', { ...payload, seq: undefined }],
     ['an empty name', { type: 'join', version: 1, name: '   ' }],
     ['a long name', { type: 'join', version: 1, name: 'x'.repeat(17) }],
