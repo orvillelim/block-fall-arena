@@ -1,10 +1,13 @@
 import { boardFromText } from '../game/grid';
+import { shapeCells, type ShapeName } from '../game/shapes';
 import { listenToKeyboard } from '../input/keyboard';
 import { animationMs, BoardAnimation, prefersReducedMotion } from '../render/animation';
 import { BoardView } from '../render/boardView';
+import { shapeAt } from '../services/roomSession';
 import { matchResult, pauseText, rematchText, type MatchView } from './matchText';
 import { showResult, type ResultOverlay } from './resultOverlay';
 import type { Screen } from './screen';
+import { shapeOutline } from './shapeOutline';
 
 /** Longest step the game takes at once, for example after switching tabs. */
 const MAX_FRAME_MS = 100;
@@ -26,6 +29,7 @@ export function showGame(root: HTMLElement, { session, onLeave }: GameScreenOpti
     <section class="player you">
       <h2 class="player-name"></h2>
       <p class="score"></p>
+      <div class="next" role="img"></div>
       <div class="board">
         <p class="countdown" role="status"></p>
         <div class="pause" hidden><p role="status"></p></div>
@@ -36,6 +40,7 @@ export function showGame(root: HTMLElement, { session, onLeave }: GameScreenOpti
     <section class="player opponent">
       <h2 class="player-name"></h2>
       <p class="score"></p>
+      <div class="next" role="img"></div>
       <div class="board"></div>
     </section>
     <footer class="game-footer">
@@ -105,15 +110,20 @@ export function showGame(root: HTMLElement, { session, onLeave }: GameScreenOpti
     }
   };
 
-  let enemyBoard = '';
+  const showMyNext = nextBox(find('.you .next'));
+  const showEnemyNext = nextBox(find('.opponent .next'));
+  showMyNext(game.nextShape);
+
+  let enemy: typeof match.enemy | undefined;
+  let enemyPiece: typeof match.enemyPiece = null;
   let result: ResultOverlay | undefined;
   const update = () => {
-    const { enemy } = match;
-    setText(find('.opponent .score'), formatScore(enemy.score));
-    if (enemy.board !== enemyBoard) {
-      enemyBoard = enemy.board;
-      enemyView.render({ grid: boardFromText(enemyBoard), piece: null, shadow: null });
+    if (match.enemy !== enemy || match.enemyPiece !== enemyPiece) {
+      ({ enemy, enemyPiece } = match);
+      setText(find('.opponent .score'), formatScore(enemy.score));
+      enemyView.render({ grid: boardFromText(enemy.board), piece: enemyPiece, shadow: null });
     }
+    showEnemyNext(shapeAt(session.state!, match.enemy.seq + (enemyPiece ? 1 : 0)));
     showWaiting();
 
     const status = session.state?.status;
@@ -146,6 +156,7 @@ export function showGame(root: HTMLElement, { session, onLeave }: GameScreenOpti
     }
     animation?.advance(elapsed);
     view.render(game.board, animation);
+    showMyNext(game.nextShape);
     frameRequest = requestAnimationFrame(frame);
   };
   frameRequest = requestAnimationFrame(frame);
@@ -160,6 +171,24 @@ export function showGame(root: HTMLElement, { session, onLeave }: GameScreenOpti
       view.dispose();
       enemyView.dispose();
     },
+  };
+}
+
+/** Returns a function that shows a shape in the box, and does nothing while the shape stays the same. */
+function nextBox(box: HTMLElement): (shape: ShapeName | null) => void {
+  let shown: ShapeName | null | undefined;
+  return (shape) => {
+    if (shape === shown) return;
+    shown = shape;
+    box.setAttribute('aria-label', shape ? `Next shape: ${shape}` : 'Next shape');
+    box.replaceChildren('Next');
+    if (!shape) return;
+    const outline = shapeOutline(shape);
+    // Every shape is drawn from its own top left, so its size is needed to centre it.
+    const cells = shapeCells(shape, 0);
+    outline.style.width = `${Math.max(...cells.map(([x]) => x)) + 1}em`;
+    outline.style.marginTop = `${-Math.min(...cells.map(([, y]) => y))}em`;
+    box.append(outline);
   };
 }
 

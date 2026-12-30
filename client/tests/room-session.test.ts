@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameRoomState } from '../../shared/src/room-state';
 import { FALL_MS } from '../src/game/constants';
-import { loadSeat, RoomSession } from '../src/services/roomSession';
+import { loadSeat, PIECE_SEND_MS, RoomSession } from '../src/services/roomSession';
 import { FakeSocket } from './helpers/fakeSocket';
 import { press } from './helpers/game';
 import { enemyPayload, player, roomState } from './helpers/session';
@@ -219,6 +219,72 @@ describe('playing', () => {
     tell({ status: 'waiting', matchId: null, players: { player1: player('Ana'), player2: null } });
     expect(session.match).toBeNull();
     expect(loadSeat(ROOM)!.match).toBeNull();
+  });
+});
+
+describe('falling pieces', () => {
+  const falling = { type: 'falling_piece', matchId: 'm1', seq: 0, rotation: 0, x: 4, y: 5 } as const;
+
+  it('are sent at most once per interval, with the newest position', () => {
+    const { match } = startPlaying();
+    const socket = FakeSocket.last;
+    press(match!.game, 'left', 2);
+    expect(socket.sentOf('falling_piece')).toEqual([]);
+    vi.advanceTimersByTime(PIECE_SEND_MS);
+    expect(socket.sentOf('falling_piece')).toEqual([{ ...falling, x: 2, y: 0 }]);
+    // Nothing moved, so there is nothing to say.
+    vi.advanceTimersByTime(PIECE_SEND_MS * 5);
+    expect(socket.sentOf('falling_piece')).toHaveLength(1);
+    press(match!.game, 'hardDrop');
+    vi.advanceTimersByTime(PIECE_SEND_MS);
+    expect(socket.sentOf('falling_piece').at(-1)).toMatchObject({ seq: 1, y: 0 });
+  });
+
+  it('are shown on the enemy’s board until they lock', () => {
+    const { match } = startPlaying();
+    const socket = FakeSocket.last;
+    socket.receive(falling);
+    expect(match!.enemyPiece).toEqual({ shape: 'O', rotation: 0, x: 4, y: 5 });
+    socket.receive(enemyPayload(1));
+    expect(match!.enemyPiece).toBeNull();
+    socket.receive({ ...falling, seq: 1 });
+    expect(match!.enemyPiece!.shape).toBe('J');
+  });
+
+  it('are ignored when they don’t belong on the enemy’s board', () => {
+    const { match } = startPlaying();
+    const socket = FakeSocket.last;
+    socket.receive({ ...falling, matchId: 'old' });
+    socket.receive({ ...falling, seq: 1 });
+    socket.receive({ ...falling, x: 9 });
+    expect(match!.enemyPiece).toBeNull();
+    socket.receive(enemyPayload(1, { enemyBoard: 'T'.repeat(200) }));
+    socket.receive({ ...falling, seq: 1 });
+    expect(match!.enemyPiece).toBeNull();
+  });
+
+  it('are not sent to a server that doesn’t know them, until the next connection', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const session = startPlaying();
+    const old = FakeSocket.last;
+    vi.advanceTimersByTime(PIECE_SEND_MS);
+    old.receive({ type: 'error', code: 'bad_message' });
+    press(session.match!.game, 'left');
+    vi.advanceTimersByTime(PIECE_SEND_MS);
+    expect(old.sentOf('falling_piece')).toHaveLength(1);
+
+    reconnect(session);
+    const updated = serve();
+    press(session.match!.game, 'left');
+    vi.advanceTimersByTime(PIECE_SEND_MS);
+    expect(updated.sentOf('falling_piece')).toHaveLength(1);
+  });
+
+  it('are not kept for a reload', () => {
+    const { match } = startPlaying();
+    FakeSocket.last.receive(falling);
+    press(match!.game, 'hardDrop');
+    expect(loadSeat(ROOM)!.match).not.toHaveProperty('enemyPiece');
   });
 });
 

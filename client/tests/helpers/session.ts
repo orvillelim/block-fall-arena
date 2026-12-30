@@ -51,6 +51,7 @@ export function matchView(more: Partial<GameRoomState>): MatchView & { ready(): 
     matchId: 'm1',
     game: new Game({ shapeAt: shapesFrom('O') }),
     enemy: { seq: 0, score: 0, board: '.'.repeat(200) },
+    enemyPiece: null,
     sent: [],
     toppedOut: false,
   };
