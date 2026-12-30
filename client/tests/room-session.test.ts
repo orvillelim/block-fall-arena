@@ -1,28 +1,34 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Resume } from '../../shared/src/protocol';
 import type { GameRoomState } from '../../shared/src/room-state';
-import { FALL_MS } from '../src/game/constants';
-import { loadSeat, PIECE_SEND_MS, RoomSession } from '../src/services/roomSession';
+import { loadToken, PIECE_SEND_MS, RoomSession } from '../src/services/roomSession';
 import { FakeSocket } from './helpers/fakeSocket';
 import { press } from './helpers/game';
 import { enemyPayload, player, roomState } from './helpers/session';
 
 const ROOM = 'ABCDEF';
 const onEnd = vi.fn();
+const onChange = vi.fn();
 let sessions: RoomSession[] = [];
 let revision = 0;
 
 function openSession(): RoomSession {
-  const session = new RoomSession({ roomId: ROOM, name: 'Ana', onChange() {}, onEnd });
+  const session = new RoomSession({ roomId: ROOM, name: 'Ana', onChange, onEnd });
   sessions.push(session);
   return session;
 }
 
 /** Lets the session join, then sends it the room's state. */
-function serve({ lastSeq = 0, token = 'secret', ...state }: Partial<GameRoomState> & { lastSeq?: number; token?: string } = {}) {
+function serve({
+  lastSeq = 0,
+  token = 'secret',
+  resume,
+  ...state
+}: Partial<GameRoomState> & { lastSeq?: number; token?: string; resume?: Resume } = {}) {
   const socket = FakeSocket.last;
   socket.open();
-  socket.receive({ type: 'joined', playerId: 'player1', token, lastSeq });
+  socket.receive({ type: 'joined', playerId: 'player1', token, lastSeq, resume });
   tell(state);
   return socket;
 }
@@ -62,8 +68,9 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', FakeSocket);
   FakeSocket.all = [];
-  sessionStorage.clear();
+  localStorage.clear();
   onEnd.mockReset();
+  onChange.mockReset();
   revision = 0;
 });
 afterEach(() => {
@@ -79,7 +86,7 @@ describe('joining', () => {
     const session = openSession();
     expect(session.online).toBe(false);
     const socket = serve({ status: 'waiting', matchId: null });
-    expect(socket.sent).toEqual([{ type: 'join', version: 1, name: 'Ana', ackSeq: 0 }]);
+    expect(socket.sent).toEqual([{ type: 'join', version: 1, name: 'Ana' }]);
     expect(session.online).toBe(true);
     expect(session.me!.name).toBe('Ana');
     expect(session.enemy!.name).toBe('Ben');
@@ -113,17 +120,33 @@ describe('joining', () => {
     openSession();
     serve({ status: 'closed', matchId: null, reason: 'expired' }).drop(1000);
     expect(onEnd).toHaveBeenLastCalledWith(expect.stringContaining('10 minutes'));
-    expect(loadSeat(ROOM)).toBeNull();
+    expect(loadToken(ROOM)).toBeNull();
   });
 
   it('says goodbye when leaving, and forgets the seat', () => {
     const session = startPlaying();
     session.leave();
     expect(FakeSocket.last.sentOf('leave')).toHaveLength(1);
-    expect(loadSeat(ROOM)).toBeNull();
+    expect(loadToken(ROOM)).toBeNull();
     vi.advanceTimersByTime(60_000);
     expect(FakeSocket.all).toHaveLength(1);
     expect(onEnd).not.toHaveBeenCalled();
+  });
+});
+
+describe('the saved token', () => {
+  it('stays when another tab takes over', () => {
+    startPlaying();
+    FakeSocket.last.drop(4001);
+    expect(loadToken(ROOM)).toBe('secret');
+  });
+
+  it('only counts for its own room', () => {
+    const session = startPlaying();
+    localStorage.setItem('arena.token', JSON.stringify({ roomId: 'QKRTAB', token: 'other' }));
+    expect(loadToken(ROOM)).toBeNull();
+    session.leave();
+    expect(loadToken('QKRTAB')).toBe('other');
   });
 });
 
@@ -152,19 +175,6 @@ describe('playing', () => {
         myBoard: '.'.repeat(180) + '....OO........OO....',
       },
     ]);
-  });
-
-  it('is saved before it is sent', () => {
-    const { match } = startPlaying();
-    let savedSeq: number | undefined;
-    const socket = FakeSocket.last;
-    const send = socket.send.bind(socket);
-    socket.send = (data) => {
-      savedSeq ??= loadSeat(ROOM)!.match!.game.seq;
-      send(data);
-    };
-    press(match!.game, 'hardDrop');
-    expect(savedSeq).toBe(1);
   });
 
   it('takes garbage once for each enemy payload', () => {
@@ -211,14 +221,12 @@ describe('playing', () => {
     expect(session.match!.game.snapshot()).toEqual({ board: '.'.repeat(200), score: 0, seq: 0, waitingGarbage: 0 });
     FakeSocket.last.receive(enemyPayload(1, { matchId: 'm2' }));
     expect(session.match!.enemy.seq).toBe(1);
-    expect(loadSeat(ROOM)!.match!.matchId).toBe('m2');
   });
 
   it('goes back to an empty room when the opponent has gone', () => {
     const session = startPlaying();
     tell({ status: 'waiting', matchId: null, players: { player1: player('Ana'), player2: null } });
     expect(session.match).toBeNull();
-    expect(loadSeat(ROOM)!.match).toBeNull();
   });
 });
 
@@ -279,13 +287,6 @@ describe('falling pieces', () => {
     vi.advanceTimersByTime(PIECE_SEND_MS);
     expect(updated.sentOf('falling_piece')).toHaveLength(1);
   });
-
-  it('are not kept for a reload', () => {
-    const { match } = startPlaying();
-    FakeSocket.last.receive(falling);
-    press(match!.game, 'hardDrop');
-    expect(loadSeat(ROOM)!.match).not.toHaveProperty('enemyPiece');
-  });
 });
 
 describe('hiding the tab', () => {
@@ -336,57 +337,37 @@ describe('coming back', () => {
     expect(session.match).toBe(match);
   });
 
-  it('continues the same game after a reload', () => {
-    const before = startPlaying().match!;
-    FakeSocket.last.receive(enemyPayload(1, { enemyClearedLines: 2, enemyBoard: 'Z'.repeat(200) }));
-    press(before.game, 'hardDrop', 2);
-    FakeSocket.last.receive(enemyPayload(2, { enemyClearedLines: 4 }));
-    before.game.update(FALL_MS);
+  const [mine, theirs] = ['I', 'S'].map((block) => '.'.repeat(199) + block);
+  const scores = { player1: player('Ana', { score: 800 }), player2: player('Ben', { score: 300 }) };
+  const resume = { myBoard: mine, enemyBoard: theirs, enemySeq: 4 };
 
+  it('continues from the server’s copy after a reload', () => {
+    startPlaying();
     const session = reload();
-    const socket = serve({ ...PAUSED, lastSeq: 2 });
-    expect(socket.sent[0]).toMatchObject({ token: 'secret', ackSeq: 2 });
-    expect(session.match!.game.snapshot()).toEqual(before.game.snapshot());
-    expect(session.match!.enemy).toEqual(before.enemy);
+    const players = { ...scores, player1: { ...scores.player1, connection: 'disconnected' as const } };
+    const socket = serve({ ...PAUSED, players, lastSeq: 7, resume });
+    // Without `ackSeq`, the server knows that the game is gone.
+    expect(socket.sent[0]).toEqual({ type: 'join', version: 1, name: 'Ana', token: 'secret' });
+    expect(session.match!.game.snapshot()).toEqual({ board: mine, score: 800, seq: 7, waitingGarbage: 0 });
+    expect(session.match!.enemy).toEqual({ seq: 4, score: 300, board: theirs });
     expect(socket.sentOf('connection')).toHaveLength(1);
-    // The same payload again changes nothing.
-    socket.receive(enemyPayload(2, { enemyClearedLines: 4 }));
-    expect(session.match!.game.waitingGarbage).toBe(4);
-  });
 
-  it('repeats that the player has lost', () => {
-    const before = startPlaying();
-    press(before.match!.game, 'hardDrop', 50);
-    const { seq } = before.match!.game.snapshot();
-    const session = reload();
-    const socket = serve({ ...PAUSED, lastSeq: seq - 1 });
-    expect(socket.sent.slice(1, 3)).toMatchObject([
-      { type: 'session_payload', seq },
-      { type: 'topped_out', seq },
-    ]);
-    tell({ startsInMs: 0 });
-    expect(session.isPlaying).toBe(false);
+    socket.receive(enemyPayload(4, { enemyClearedLines: 4 }));
+    expect(session.match!.game.waitingGarbage).toBe(0);
+    socket.receive(enemyPayload(5, { enemyClearedLines: 4 }));
+    expect(session.match!.game.waitingGarbage).toBe(4);
+    session.match!.game.start();
+    press(session.match!.game, 'hardDrop');
+    expect(socket.sentOf('session_payload')).toMatchObject([{ seq: 8, ackSeq: 5 }]);
   });
 
   it('shows the finished match again after a reload', () => {
-    const before = startPlaying().match!;
-    press(before.game, 'hardDrop', 2);
+    startPlaying();
     const session = reload();
-    serve({ status: 'finished', winner: 'player1', reason: 'left', lastSeq: 2 });
-    expect(session.match!.game.snapshot()).toEqual(before.game.snapshot());
+    serve({ status: 'finished', winner: 'player1', reason: 'left', players: scores, lastSeq: 7, resume });
+    expect(session.match!.game.snapshot()).toMatchObject({ board: mine, score: 800 });
     expect(session.hasWon).toBe(true);
     expect(onEnd).not.toHaveBeenCalled();
-  });
-
-  it('gives up the match if the game can’t be restored', () => {
-    startPlaying();
-    const { token } = loadSeat(ROOM)!;
-    sessionStorage.setItem(`arena.seat.${ROOM}`, JSON.stringify({ token, match: null }));
-    reload();
-    const socket = serve({ ...PAUSED, lastSeq: 5 });
-    expect(socket.sentOf('leave')).toHaveLength(1);
-    expect(socket.sentOf('connection')).toHaveLength(0);
-    expect(onEnd).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('couldn’t be restored'));
   });
 
   it('joins again if a new match began while the connection was dying', () => {
@@ -394,11 +375,11 @@ describe('coming back', () => {
     FakeSocket.last.receive(enemyPayload(30));
     reconnect(session);
     serve({ ...PAUSED, matchId: 'm2' });
-    // The server was told 30 payloads had arrived, but those were from the first match.
+    // The server was told this client still has its match, but that was the first one.
     const again = FakeSocket.last;
     expect(FakeSocket.all).toHaveLength(3);
     serve({ ...PAUSED, matchId: 'm2' });
-    expect(again.sent[0]).toMatchObject({ ackSeq: 0 });
+    expect(again.sent[0]).not.toHaveProperty('ackSeq');
     expect(session.match!.matchId).toBe('m2');
     expect(again.sentOf('connection')).toHaveLength(1);
   });
@@ -407,9 +388,13 @@ describe('coming back', () => {
     const session = startPlaying();
     press(session.match!.game, 'hardDrop');
     reconnect(session);
+    const shown: unknown[] = [];
+    onChange.mockImplementation(() => shown.push(session.state?.status ?? null));
     serve({ token: 'other', status: 'waiting', matchId: null, revision: 1 });
+    // The old game is closed first, because it can't be drawn without a state.
+    expect(shown).toEqual([null, 'waiting']);
     expect(session.state!.status).toBe('waiting');
     expect(session.match).toBeNull();
-    expect(loadSeat(ROOM)).toEqual({ token: 'other', match: null });
+    expect(loadToken(ROOM)).toBe('other');
   });
 });

@@ -1,4 +1,4 @@
-import { IncomingPayloadSchema } from '../../shared/src/protocol';
+import { BoardSchema, IncomingPayloadSchema } from '../../shared/src/protocol';
 import { GameRoomStateSchema, z } from '../../shared/src/room-state';
 
 const perPlayer = <T extends z.ZodType>(schema: T) => z.strictObject({ player1: schema, player2: schema });
@@ -8,8 +8,8 @@ const PrivateMatchSchema = z.strictObject({
   startsAt: time,
   /** Whoever knows this can work out every future shape. */
   shapeRandom: z.strictObject({ state: z.number().int() }),
-  /** Last payload accepted from each player. */
-  lastSeq: perPlayer(z.number().int()),
+  /** From the last payload accepted from each player. Enough to give them their game back. */
+  latest: perPlayer(z.strictObject({ seq: z.number().int(), ackSeq: z.number().int(), board: BoardSchema })),
   /** Payloads for each player that they haven't confirmed yet. */
   undelivered: perPlayer(z.array(IncomingPayloadSchema)),
   pauseUsedMs: perPlayer(z.number()),

@@ -54,6 +54,8 @@ interface JoinCredentials {
   givenHash: string | null;
 }
 
+const EMPTY_BOARD = '.'.repeat(200);
+
 const both = <T>(make: () => T): PerPlayer<T> => ({ player1: make(), player2: make() });
 
 /** One room: its connections and the only trusted copy of its state. */
@@ -85,6 +87,15 @@ export class GameRoom extends DurableObject<Env> {
     this.record = newRecord(roomId, this.now());
     this.commit();
     return true;
+  }
+
+  /** Why a new player can't join, or null if they can. */
+  refusal(): ErrorCode | null {
+    if (!this.record) return 'room_not_found';
+    const { state } = this.record;
+    if (state.reason === 'restore_failed') return 'room_unavailable';
+    const isFull = PLAYER_IDS.every((id) => state.players[id] !== null);
+    return isFull || this.inMatch() ? 'room_full' : null;
   }
 
   override fetch(_request: Request): Response {
@@ -175,10 +186,12 @@ export class GameRoom extends DurableObject<Env> {
     const returning = PLAYER_IDS.find((id) => givenHash !== null && record.tokenHashes[id] === givenHash);
     if (returning) return this.rejoin(ws, returning, message);
 
+    const refusal = this.refusal();
+    if (refusal) return this.reject(ws, refusal, CLOSE.roomFull);
+    // After a match, whoever stayed goes back to the lobby with the new player.
+    this.backToWaiting();
     const { state } = record;
-    if (state.reason === 'restore_failed') return this.reject(ws, 'room_unavailable', CLOSE.roomFull);
-    const free = PLAYER_IDS.find((id) => state.players[id] === null);
-    if (state.status !== 'waiting' || !free) return this.reject(ws, 'room_full', CLOSE.roomFull);
+    const free = PLAYER_IDS.find((id) => state.players[id] === null)!;
 
     state.players[free] = { name: message.name, score: 0, ready: false, connection: 'connected' };
     record.tokenHashes[free] = tokenHash;
@@ -188,7 +201,7 @@ export class GameRoom extends DurableObject<Env> {
     this.commit();
   }
 
-  private rejoin(ws: WebSocket, playerId: PlayerId, { name, token, ackSeq = 0 }: Join): void {
+  private rejoin(ws: WebSocket, playerId: PlayerId, { name, token, ackSeq }: Join): void {
     const record = this.record!;
     this.closeSockets(playerId, CLOSE.replaced, 'replaced');
     const player = record.state.players[playerId]!;
@@ -202,15 +215,17 @@ export class GameRoom extends DurableObject<Env> {
       record.missingSince[playerId] = null;
     }
     this.attach(ws, playerId);
-    this.send(ws, {
-      type: 'joined',
-      playerId,
-      token: token!,
-      lastSeq: record.match?.lastSeq[playerId] ?? 0,
-    });
+    const mine = record.match?.latest[playerId];
+    const enemy = record.match?.latest[otherPlayer(playerId)];
+    // Without `ackSeq`, the client has no game any more and continues from the server's copy.
+    const resume =
+      mine && enemy && ackSeq === undefined
+        ? { myBoard: mine.board, enemyBoard: enemy.board, enemySeq: mine.ackSeq }
+        : undefined;
+    this.send(ws, { type: 'joined', playerId, token: token!, lastSeq: mine?.seq ?? 0, resume });
     this.commit();
     if (this.inMatch()) {
-      for (const payload of missedPayloads(record.match!, playerId, ackSeq)) this.send(ws, payload);
+      for (const payload of missedPayloads(record.match!, playerId, ackSeq ?? mine!.ackSeq)) this.send(ws, payload);
     }
   }
 
@@ -331,7 +346,7 @@ export class GameRoom extends DurableObject<Env> {
     record.match = {
       startsAt: 0,
       shapeRandom: { state: seed },
-      lastSeq: both(() => 0),
+      latest: both(() => ({ seq: 0, ackSeq: 0, board: EMPTY_BOARD })),
       undelivered: both(() => []),
       pauseUsedMs: both(() => 0),
     };
@@ -375,7 +390,7 @@ export class GameRoom extends DurableObject<Env> {
 
   private toppedOut(ws: WebSocket, playerId: PlayerId, { matchId, seq }: { matchId: string; seq: number }): void {
     if (!this.isCurrentMatch(matchId)) return;
-    const lastSeq = this.record!.match!.lastSeq[playerId];
+    const lastSeq = this.record!.match!.latest[playerId].seq;
     // The enemy must receive every cleared line before the match ends.
     if (seq > lastSeq) this.askForResend(ws, playerId);
     if (seq !== lastSeq) return;
@@ -392,7 +407,7 @@ export class GameRoom extends DurableObject<Env> {
    * and answering a request for each of them would put the client over its message limit.
    */
   private askForResend(ws: WebSocket, playerId: PlayerId): void {
-    const afterSeq = this.record!.match!.lastSeq[playerId];
+    const afterSeq = this.record!.match!.latest[playerId].seq;
     const traffic = this.trafficOf(ws);
     const now = this.now();
     if (traffic.asked?.afterSeq === afterSeq && now < traffic.asked.at + limits.RESEND_RETRY_MS) return;
@@ -400,11 +415,11 @@ export class GameRoom extends DurableObject<Env> {
     this.send(ws, { type: 'resend', afterSeq });
   }
 
-  private topUpShapes({ lastSeq, shapeRandom }: PrivateMatch): boolean {
-    const { player1, player2 } = lastSeq;
+  private topUpShapes({ latest, shapeRandom }: PrivateMatch): boolean {
+    const { player1, player2 } = latest;
     return topUpShapes(this.record!.state.nextShapes, shapeRandom, {
-      leading: Math.max(player1, player2),
-      trailing: Math.min(player1, player2),
+      leading: Math.max(player1.seq, player2.seq),
+      trailing: Math.min(player1.seq, player2.seq),
     });
   }
 

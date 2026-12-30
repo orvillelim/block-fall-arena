@@ -1,10 +1,11 @@
 import '@fontsource-variable/fredoka';
 import './ui/theme.css';
 import { DISPLAY_NAME } from './config';
-import { createRoom } from './services/api';
-import { loadSeat, RoomSession } from './services/roomSession';
+import { checkRoom, createRoom } from './services/api';
+import { loadToken, RoomSession } from './services/roomSession';
 import { showGame } from './ui/gameScreen';
 import { showJoin } from './ui/joinScreen';
+import { showLoading } from './ui/loadingScreen';
 import { showLobby } from './ui/lobbyScreen';
 import { showMenu } from './ui/menuScreen';
 import type { Screen } from './ui/screen';
@@ -26,11 +27,25 @@ function showFromAddress(): void {
   const roomId = param === null ? null : parseRoomId(param);
   if (!roomId) {
     goToMenu(param === null ? undefined : 'That invite link has a room ID that isn’t valid.');
-  } else if (loadSeat(roomId)) {
-    // The page was reloaded, so take the same seat back.
+  } else if (loadToken(roomId)) {
+    // Coming back after a reload, or in a new tab.
     enterRoom(roomId);
   } else {
-    show(() => showJoin(root, { roomId, onJoin: () => enterRoom(roomId), onBack: () => visit(null) }));
+    void openInvite(roomId);
+  }
+}
+
+/** Lets a new player pick a name, once it is certain that they can join. */
+async function openInvite(roomId: string): Promise<void> {
+  const onBack = () => visit(null);
+  show(() => showLoading(root, { roomId, getText: () => 'Looking for room…', onCancel: onBack }));
+  const loading = screen;
+  try {
+    await checkRoom(roomId);
+    if (screen !== loading) return;
+    show(() => showJoin(root, { roomId, onJoin: () => enterRoom(roomId), onBack }));
+  } catch (problem) {
+    if (screen === loading) goToMenu((problem as Error).message);
   }
 }
 
@@ -47,7 +62,11 @@ function goToMenu(error?: string): void {
         visit(roomId);
         enterRoom(roomId);
       },
-      onJoin(roomId) {
+      async onJoin(roomId) {
+        const menu = screen;
+        // The player's own seat can be what makes the room full.
+        if (!loadToken(roomId)) await checkRoom(roomId);
+        if (screen !== menu) return;
         visit(roomId);
         enterRoom(roomId);
       },
@@ -72,35 +91,39 @@ function enterRoom(roomId: string): void {
     leaveRoom();
     visit(null);
   };
+  const getText = () => (current.isReconnecting ? 'Can’t reach the room. Reconnecting…' : 'Entering room…');
+  const open = (name: string): Screen => {
+    if (name === 'loading') return showLoading(root, { roomId, getText, onCancel: onLeave });
+    if (name === 'lobby') return showLobby(root, { roomId, session: current, onLeave });
+    return showGame(root, { session: current, onLeave });
+  };
+  const update = () => {
+    const wanted = screenFor(current);
+    if (wanted === shown) {
+      screen.update?.();
+      return;
+    }
+    shown = wanted;
+    show(() => open(wanted));
+  };
   const current = new RoomSession({
     roomId,
     name: loadUsername(),
-    onChange() {
-      const wanted = isGameShown(current) ? `game ${current.match!.matchId}` : 'lobby';
-      if (wanted === shown) {
-        screen.update?.();
-        return;
-      }
-      shown = wanted;
-      show(() =>
-        wanted === 'lobby'
-          ? showLobby(root, { roomId, session: current, onLeave })
-          : showGame(root, { session: current, onLeave }),
-      );
-    },
+    onChange: update,
     onEnd(reason) {
       session = null;
       goToMenu(reason);
     },
   });
   session = current;
-  shown = 'lobby';
-  show(() => showLobby(root, { roomId, session: current, onLeave }));
+  update();
 }
 
-function isGameShown({ state, match }: RoomSession): boolean {
+function screenFor({ state, match }: RoomSession): string {
+  if (!state) return 'loading';
   // A room can also fail before its first match. The lobby deals with that.
-  return match !== null && state !== null && state.status !== 'waiting' && state.status !== 'ready';
+  const isGame = match !== null && state.status !== 'waiting' && state.status !== 'ready';
+  return isGame ? `game ${match.matchId}` : 'lobby';
 }
 
 document.title = DISPLAY_NAME;

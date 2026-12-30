@@ -64,7 +64,7 @@ export function showLobby(root: HTMLElement, { roomId, session, onLeave }: Lobby
 
   const update = () => {
     const { state, me, enemy, online } = session;
-    showPlayer('.you', me, 'Joining…');
+    showPlayer('.you', me, '');
     showPlayer('.opponent', enemy, 'Waiting for opponent…');
     screen.querySelector('.lobby-notice')!.textContent = notice(session);
     readyButton.disabled = !online || !enemy || me?.ready === true || state?.status === 'waiting';
@@ -80,9 +80,8 @@ function playerStatus({ connection, ready }: Player): string {
 }
 
 function notice({ state, me, enemy, online }: LobbyOptions['session']): string {
-  if (!state) return 'Connecting…';
   if (!online) return 'Connection lost. Reconnecting…';
-  if (state.status === 'failed') return 'Something went wrong on the server. Press Ready to try again.';
+  if (state?.status === 'failed') return 'Something went wrong on the server. Press Ready to try again.';
   if (me?.ready && enemy) return `Waiting for ${enemy.name}…`;
   return enemy ? 'The match starts when you are both ready.' : '';
 }

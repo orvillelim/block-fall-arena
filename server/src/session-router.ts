@@ -6,11 +6,9 @@ import { otherPlayer, type PlayerId } from '../../shared/src/room-state';
 export type Routed = { result: 'accepted'; payload: IncomingPayload } | { result: 'repeat' | 'gap' };
 
 export function routePayload(match: PrivateMatch, sender: PlayerId, message: OutgoingPayload): Routed {
-  // Worth reading even from a repeat.
-  match.undelivered[sender] = after(match.undelivered[sender], message.ackSeq);
-
-  if (message.seq <= match.lastSeq[sender]) return { result: 'repeat' };
-  if (message.seq > match.lastSeq[sender] + 1) return { result: 'gap' };
+  const lastSeq = match.latest[sender].seq;
+  if (message.seq <= lastSeq) return { result: 'repeat' };
+  if (message.seq > lastSeq + 1) return { result: 'gap' };
 
   const payload: IncomingPayload = {
     type: 'session_payload',
@@ -20,7 +18,9 @@ export function routePayload(match: PrivateMatch, sender: PlayerId, message: Out
     enemyClearedLines: message.currentClearedLines,
     enemyBoard: message.myBoard,
   };
-  match.lastSeq[sender] = message.seq;
+  match.latest[sender] = { seq: message.seq, ackSeq: message.ackSeq, board: message.myBoard };
+  // This board includes the garbage from everything confirmed. The rest is needed to restore the game.
+  match.undelivered[sender] = after(match.undelivered[sender], message.ackSeq);
   match.undelivered[otherPlayer(sender)].push(payload);
   return { result: 'accepted', payload };
 }

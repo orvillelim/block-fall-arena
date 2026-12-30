@@ -1,6 +1,7 @@
 import { env, exports } from 'cloudflare:workers';
 import { expect, it } from 'vitest';
 import worker from '../src/index';
+import { createRoom, fromNewAddress, startMatch, TestClient } from './helpers';
 
 const request = (path: string, init?: RequestInit) => exports.default.fetch(`https://game.test${path}`, init);
 
@@ -30,8 +31,9 @@ it('only allows its own site once deployed', async () => {
 
 it.each([
   ['creating rooms', 10, '/api/rooms', { method: 'POST' }, 201],
+  ['looking up rooms', 60, '/api/rooms/ABCDEF', {}, 404],
   ['connecting', 60, '/ws/ABCDEF', { headers: { Upgrade: 'websocket' } }, 101],
-] as const)('limits %s for each address', async (_what, limit, path, init, accepted) => {
+] as const)('limits %s for each address', async (what, limit, path, init, accepted) => {
   const from = async (address: string) => {
     const headers = { ...('headers' in init ? init.headers : {}), 'CF-Connecting-IP': address };
     const response = await request(path, { ...init, headers });
@@ -41,13 +43,30 @@ it.each([
   };
   // A new minute can begin halfway, so this is enough to pass the limit on one side of it.
   const statuses: number[] = [];
-  for (let i = 0; i < 2 * limit + 1; i++) statuses.push(await from('busy'));
+  for (let i = 0; i < 2 * limit + 1; i++) statuses.push(await from(`busy ${what}`));
   expect(statuses.slice(0, limit)).toEqual(Array(limit).fill(accepted));
   expect(statuses).toContain(429);
-  expect(await from('someone else')).toBe(accepted);
+  expect(await from(`someone else ${what}`)).toBe(accepted);
+});
+
+it('says whether a new player can join a room', async () => {
+  const check = async (roomId: string) => {
+    const response = await request(`/api/rooms/${roomId}`, { headers: fromNewAddress() });
+    return [response.status, await response.json()];
+  };
+  expect(await check('ZZZZZZ')).toEqual([404, { error: 'room_not_found' }]);
+  const roomId = await createRoom();
+  expect(await check(roomId)).toEqual([200, { roomId }]);
+  await TestClient.join(roomId);
+  expect(await check(roomId)).toEqual([200, { roomId }]);
+  await TestClient.join(roomId);
+  expect(await check(roomId)).toEqual([409, { error: 'room_full' }]);
+  expect(await check((await startMatch()).roomId)).toEqual([409, { error: 'room_full' }]);
 });
 
 it('refuses bad requests', async () => {
+  expect((await request('/api/rooms/nope')).status).toBe(400);
+  expect((await request('/api/rooms/ABCDEF', { method: 'POST' })).status).toBe(405);
   expect((await request('/api/rooms')).status).toBe(405);
   expect((await request('/ws/ABCDEF')).status).toBe(426);
   expect((await request('/ws/nope', { headers: { Upgrade: 'websocket' } })).status).toBe(400);

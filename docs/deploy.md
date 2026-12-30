@@ -53,7 +53,7 @@ They reset at 00:00 UTC. Past a limit, rooms stop working until then: players se
 
 ## Limits for each player
 
-Each IP address can create 10 rooms and open 60 connections per minute. Cloudflare counts this separately at each of its locations, so it slows down abuse but isn't exact. Change it under `ratelimits` in `server/wrangler.jsonc`.
+Each IP address can create 10 rooms per minute, and check rooms or open connections 60 times per minute in total. Cloudflare counts this separately at each of its locations, so it slows down abuse but isn't exact. Change it under `ratelimits` in `server/wrangler.jsonc`.
 
 ## Before promoting it widely
 

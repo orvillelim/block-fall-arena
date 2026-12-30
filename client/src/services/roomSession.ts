@@ -9,6 +9,7 @@ import {
   type FallingPiece,
   type IncomingPayload,
   type OutgoingPayload,
+  type Resume,
   type ServerMessage,
 } from '../../../shared/src/protocol';
 import {
@@ -20,7 +21,7 @@ import {
   type Shape,
 } from '../../../shared/src/room-state';
 import { boardFromText, boardToText, emptyGrid, fits } from '../game/grid';
-import { Game, type GameEvents, type GameSnapshot } from '../game/main';
+import { Game, type GameEvents } from '../game/main';
 import { garbageForLines } from '../game/scoring';
 import type { Piece } from '../game/shapes';
 import { Connection } from './connection';
@@ -28,7 +29,8 @@ import { Connection } from './connection';
 /** Shortest time between two messages about the falling piece. */
 export const PIECE_SEND_MS = 100;
 
-const REFUSED: Partial<Record<ErrorCode, string>> = {
+/** For the player to read. */
+export const REFUSED: Partial<Record<ErrorCode, string>> = {
   room_not_found: 'That room doesn’t exist, or it has closed.',
   room_full: 'That room is full, or its match has already started.',
   room_unavailable: 'That room has stopped working. Create a new one.',
@@ -49,15 +51,6 @@ export interface Match {
   toppedOut: boolean;
 }
 
-type SavedMatch = Omit<Match, 'game' | 'enemyPiece'> & { game: GameSnapshot };
-
-/** What a tab needs to take its seat back after a reload. Kept per room, and gone when the tab closes. */
-interface SavedSeat {
-  /** Works like a password for the seat. */
-  token: string;
-  match: SavedMatch | null;
-}
-
 export interface SessionOptions {
   roomId: string;
   name: string;
@@ -72,17 +65,18 @@ export class RoomSession {
   match: Match | null = null;
   /** False while the connection is lost, so the game must wait. */
   online = false;
+  /** Waiting for another attempt to connect. */
+  isReconnecting = false;
   /** When play starts or resumes, on this page's clock. */
   startsAt = 0;
   /** When a paused match ends, on this page's clock. */
   reconnectBy = 0;
 
   private playerId: PlayerId = 'player1';
+  /** Works like a password for the seat. */
   private token: string | undefined;
-  private saved: SavedMatch | null;
   /** Set from `joined` until the first state after it. */
-  private rejoined: { lastSeq: number; ackSeq: number } | null = null;
-  private ackSeqSent = 0;
+  private joined: { lastSeq: number; resume?: Resume } | null = null;
   private refusedBecause: ErrorCode | null = null;
   /** Runs while a new position of the falling piece waits to be sent. */
   private pieceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -91,18 +85,21 @@ export class RoomSession {
   private readonly connection: Connection;
 
   constructor(private readonly options: SessionOptions) {
-    const seat = loadSeat(options.roomId);
-    this.token = seat?.token;
-    this.saved = seat?.match ?? null;
+    this.token = loadToken(options.roomId) ?? undefined;
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.connection = new Connection(options.roomId, {
-      onOpen: () => this.join(),
+      onOpen: () => {
+        this.isReconnecting = false;
+        this.join();
+      },
       onMessage: (message) => this.receive(message),
       onLost: () => {
         this.online = false;
+        this.isReconnecting = true;
         this.options.onChange();
       },
-      onEnded: (code) => this.end(this.whyEnded(code)),
+      // The tab that took over uses the saved token now.
+      onEnded: (code) => this.end(this.whyEnded(code), code === CLOSE.replaced),
     });
   }
 
@@ -141,39 +138,39 @@ export class RoomSession {
     this.stop();
   }
 
-  private stop(): void {
+  private stop(keepToken = false): void {
     clearTimeout(this.pieceTimer);
     this.connection.close();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    this.clearSeat();
+    if (!keepToken) deleteToken(this.options.roomId);
   }
 
-  private end(reason: string): void {
-    this.stop();
+  private end(reason: string, keepToken = false): void {
+    this.stop(keepToken);
     this.options.onEnd(reason);
   }
 
   private join(): void {
     this.refusedBecause = null;
     this.canSendPiece = true;
-    this.ackSeqSent = this.match?.enemy.seq ?? this.saved?.enemy.seq ?? 0;
     this.connection.send({
       type: 'join',
       version: PROTOCOL_VERSION,
       name: this.options.name,
       token: this.token,
-      ackSeq: this.ackSeqSent,
+      // Without a match here, the server sends its own copy.
+      ackSeq: this.match?.enemy.seq,
     });
   }
 
   private receive(message: ServerMessage): void {
     switch (message.type) {
       case 'joined':
-        if (message.token !== this.token) this.forgetSeat();
+        if (message.token !== this.token) this.forgetMatch();
         this.token = message.token;
         this.playerId = message.playerId;
-        this.rejoined = { lastSeq: message.lastSeq, ackSeq: this.ackSeqSent };
-        this.saveSeat();
+        this.joined = message;
+        saveToken(this.options.roomId, message.token);
         return;
       case 'game_room_state':
         return this.receiveState(message);
@@ -200,55 +197,48 @@ export class RoomSession {
     this.startsAt = performance.now() + (state.startsInMs ?? 0);
     this.reconnectBy = performance.now() + (state.reconnectWithinMs ?? 0);
 
-    const { rejoined } = this;
-    this.rejoined = null;
-    if (!this.findMatch(state, rejoined)) return;
-    if (rejoined) this.sendPayloadsAfter(rejoined.lastSeq);
+    const { joined } = this;
+    this.joined = null;
+    if (this.match?.matchId !== state.matchId) {
+      if (joined && this.match && state.matchId) {
+        // The server sent no copy, because it thought this client still had the match.
+        this.match = null;
+        this.connection.restart();
+        return;
+      }
+      this.match = state.matchId ? this.createMatch(state.matchId, joined) : null;
+    }
+    if (joined) this.sendPayloadsAfter(joined.lastSeq);
     this.online = true;
     this.reportConnection();
     this.options.onChange();
   }
 
-  /** Makes sure `match` is the room's match. Returns false if this state can't be used. */
-  private findMatch(state: GameRoomState, rejoined: { lastSeq: number; ackSeq: number } | null): boolean {
-    const { matchId } = state;
-    if (this.match?.matchId === matchId) return true;
-    const saved = this.saved?.matchId === matchId ? this.saved : undefined;
-    this.saved = null;
-    this.match = matchId ? this.createMatch(matchId, saved) : null;
-    this.saveSeat();
-    if (saved || !rejoined || !isRunning(state)) return true;
-
-    if (rejoined.lastSeq > 0) {
-      this.connection.send({ type: 'leave' });
-      this.end('Your game couldn’t be restored, so you lost the match.');
-      return false;
-    }
-    if (rejoined.ackSeq > 0) {
-      // That number was from an earlier match, so the server may have held back payloads from this one.
-      this.connection.restart();
-      return false;
-    }
-    return true;
-  }
-
   // --- The match ---
 
-  private createMatch(matchId: string, saved?: SavedMatch): Match {
+  private createMatch(matchId: string, joined: { lastSeq: number; resume?: Resume } | null): Match {
+    const { myBoard, enemyBoard, enemySeq } = joined?.resume ?? {
+      myBoard: EMPTY_BOARD,
+      enemyBoard: EMPTY_BOARD,
+      enemySeq: 0,
+    };
     const match: Match = {
       matchId,
-      game: new Game({ shapeAt: (index) => shapeAt(this.state!, index), from: saved?.game }),
-      enemy: saved?.enemy ?? { seq: 0, score: 0, board: boardToText(emptyGrid()) },
+      game: new Game({
+        shapeAt: (index) => shapeAt(this.state!, index),
+        // No garbage waits: it lands with each piece, and the server sends any later payloads again.
+        from: { board: myBoard, score: this.me?.score ?? 0, seq: joined?.lastSeq ?? 0, waitingGarbage: 0 },
+      }),
+      enemy: { seq: enemySeq, score: this.enemy?.score ?? 0, board: enemyBoard },
       enemyPiece: null,
-      sent: saved?.sent ?? [],
-      toppedOut: saved?.toppedOut ?? false,
+      sent: [],
+      toppedOut: false,
     };
     match.game.on('spawned', () => this.sendPieceSoon());
     match.game.on('moved', () => this.sendPieceSoon());
     match.game.on('settled', (result) => this.sendPayload(match, result));
     match.game.on('toppedOut', () => {
       match.toppedOut = true;
-      this.saveSeat();
       this.sendToppedOut(match);
     });
     return match;
@@ -277,7 +267,6 @@ export class RoomSession {
     this.options.onChange();
   }
 
-  /** Saved before it is sent, so a reload can't lose something the server already has. */
   private sendPayload(match: Match, { seq, clearedLines, score, grid }: GameEvents['settled']): void {
     const payload: OutgoingPayload = {
       type: 'session_payload',
@@ -289,7 +278,6 @@ export class RoomSession {
       myBoard: boardToText(grid),
     };
     match.sent = [...match.sent, payload].slice(-PAYLOADS_KEPT);
-    this.saveSeat();
     this.connection.send(payload);
   }
 
@@ -300,7 +288,6 @@ export class RoomSession {
     match.enemy = { seq, score: enemyScore, board: enemyBoard };
     match.enemyPiece = null;
     match.game.addGarbage(garbageForLines(enemyClearedLines));
-    this.saveSeat();
   }
 
   /** Sends everything the server is missing. */
@@ -315,36 +302,12 @@ export class RoomSession {
     this.connection.send({ type: 'topped_out', matchId, seq: game.snapshot().seq });
   }
 
-  // --- The seat ---
-
-  private saveSeat(): void {
-    if (!this.token) return;
-    let match = this.saved;
-    if (this.match) {
-      const { enemyPiece: _, game, ...rest } = this.match;
-      match = { ...rest, game: game.snapshot() };
-    }
-    const seat: SavedSeat = { token: this.token, match };
-    try {
-      sessionStorage.setItem(seatKey(this.options.roomId), JSON.stringify(seat));
-    } catch {
-      // Storage can be blocked or full. The match goes on, but can't survive a reload.
-    }
-  }
-
-  private clearSeat(): void {
-    try {
-      sessionStorage.removeItem(seatKey(this.options.roomId));
-    } catch {
-      // Nothing was saved either.
-    }
-  }
-
-  /** The old seat is gone, and everything about it. This is a new one. */
-  private forgetSeat(): void {
+  /** The old seat is gone, and its match with it. This is a new one. */
+  private forgetMatch(): void {
     this.state = null;
     this.match = null;
-    this.saved = null;
+    // Closes the old game before it is drawn again, which needs the room's state.
+    this.options.onChange();
   }
 
   private readonly onVisibilityChange = (): void => {
@@ -366,20 +329,35 @@ export class RoomSession {
   }
 }
 
-const seatKey = (roomId: string) => `arena.seat.${roomId}`;
+const EMPTY_BOARD = boardToText(emptyGrid());
 
-/** The seat this tab has in a room, or null if it has none. */
-export function loadSeat(roomId: string): SavedSeat | null {
+/** Holds the last room and its token, which every tab of the browser shares. */
+const TOKEN_KEY = 'arena.token';
+
+/** The player's token for a room, or null if they have none. The server decides if it still works. */
+export function loadToken(roomId: string): string | null {
   try {
-    return JSON.parse(sessionStorage.getItem(seatKey(roomId)) ?? 'null') as SavedSeat | null;
+    const saved = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as { roomId: string; token: string } | null;
+    return saved?.roomId === roomId ? saved.token : null;
   } catch {
     return null;
   }
+}
+
+function saveToken(roomId: string, token: string): void {
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify({ roomId, token }));
+  } catch {
+    // Storage can be blocked or full. The match goes on, but can't survive a reload.
+  }
+}
+
+function deleteToken(roomId: string): void {
+  // Another tab may have joined another room since.
+  if (loadToken(roomId) !== null) localStorage.removeItem(TOKEN_KEY);
 }
 
 /** The shape at a position in the match's sequence, or null if the room doesn't hold it. */
 export function shapeAt({ nextShapes: { startIndex, queue } }: GameRoomState, index: number): Shape | null {
   return queue[index - startIndex] ?? null;
 }
-
-const isRunning = ({ status }: GameRoomState) => status === 'playing' || status === 'connection_error';

@@ -14,11 +14,12 @@ Clients run their own game. The Worker owns `GameRoomState` and routes each `Ses
 ## Connecting
 
 1. `POST /api/rooms` returns `201 { "roomId": "QKRTAB" }`.
-2. Open a WebSocket to `/ws/QKRTAB`.
-3. Send `join`. The server answers with `joined`, then `game_room_state`.
-4. Send the text `ping` every 2 seconds. The server answers `pong`. After 5 seconds of silence during a match, the player counts as disconnected.
+2. `GET /api/rooms/QKRTAB` says whether a new player can join: `200 { "roomId": "QKRTAB" }`, `404 { "error": "room_not_found" }`, or `409` with `room_full` or `room_unavailable`. Skip this if you have a `token` for the room, because your own seat can make it look full.
+3. Open a WebSocket to `/ws/QKRTAB`.
+4. Send `join`. The server answers with `joined`, then `game_room_state`.
+5. Send the text `ping` every 2 seconds. The server answers `pong`. After 5 seconds of silence during a match, the player counts as disconnected.
 
-Each IP address can create 10 rooms and open 60 connections per minute. Past that, the server answers `429`. A browser can't read that answer for a WebSocket, so the client treats it as a lost connection and tries again.
+Each IP address can create 10 rooms per minute, and check rooms or open connections 60 times per minute in total. Past that, the server answers `429`. A browser can't read that answer for a WebSocket, so the client treats it as a lost connection and tries again.
 
 Messages are JSON text, up to 4,096 characters. Unknown fields are rejected.
 
@@ -159,7 +160,7 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 | Client | `connection { status }` | Say you are `disconnected` (tab hidden) or `connected` (back) |
 | Client | `topped_out { matchId, seq }` | You lost. Send it after the payload for your last piece |
 | Client | `leave` | Give up the seat. Loses the match if one is running |
-| Server | `joined { playerId, token, lastSeq }` | Which player you are. Keep `token` private, in `sessionStorage` |
+| Server | `joined { playerId, token, lastSeq, resume? }` | Which player you are. Keep `token` private. See [Keeping the seat](#keeping-the-seat) |
 | Server | `resend { afterSeq }` | Payloads after this one are missing |
 | Server | `error { code }` | The message was refused |
 
@@ -197,6 +198,7 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 | Any before `finished` | `failed` | `internal_error` or `restore_failed` |
 | `finished`, `failed` | `playing` | Both sent `ready` |
 | `finished`, `failed` | `waiting` | One wants to play again but the other has gone |
+| `finished`, `failed` | `ready` | A new player takes the empty seat. Not after `restore_failed` |
 | Any outside a match | `closed` | `expired` after 10 minutes, or `abandoned` when everyone leaves |
 
 `failed` is the fallback when a match can't go on. It has no winner. Both can send `ready` to try again, except after `restore_failed`.
@@ -206,12 +208,18 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 - Each player has **60 seconds in total per match**. Hiding the tab uses the same time.
 - Both games freeze during `connection_error`, and start again after a 3-second countdown (`startsInMs`).
 - To come back:
-  1. Connect and send `join` with `token` and `ackSeq`.
-  2. Restore the game, and send payloads after `lastSeq` from `joined`.
+  1. Connect and send `join` with `token`, and with `ackSeq` if you still have the game.
+  2. Send payloads after `lastSeq` from `joined`, or restore the game from `resume`.
   3. Send `connection` with `connected`. Play doesn't resume before this.
 - Outside a match, a seat is kept for 30 seconds after its connection is lost.
+- Once the seat is free, anyone can take it, also after a match.
 - If both players top out together, the first `topped_out` to arrive loses.
 
-## Not sent
+### Keeping the seat
 
-- **Your own board.** The server only keeps it until the other player has it. To survive a page reload, the client must save its game in `sessionStorage`. If it can't restore the game, it should send `leave`.
+The client saves only the room ID and its `token`, in `localStorage`. The server keeps each player's newest board, so the client doesn't have to.
+
+- On `join`, the server compares the `token` with the one it has for each seat. If it matches, the player gets the seat back, and any older tab is closed with 4001.
+- After a reload or in a new tab, leave out `ackSeq`. `joined` then has `resume`, with both boards. Start from those, with `lastSeq` as your `seq` and the scores from `game_room_state`. The payloads that follow bring any garbage that wasn't on your board yet.
+- The piece that was falling starts again from the top.
+- All windows of one browser are the same player. To try both players on one computer, open the second one in a private window or another browser.
