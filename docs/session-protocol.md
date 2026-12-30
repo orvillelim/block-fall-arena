@@ -1,0 +1,169 @@
+# Session protocol
+
+How the client and the server talk during a two-player match. The schemas are in `server/src/shared/`; if this page and the schemas disagree, the schemas are right.
+
+There are two main objects:
+
+| Object | What it is | Who gets it |
+|---|---|---|
+| `GameRoomState` | The room both players share | Both players, the same copy |
+| `SessionPayload` | The result of one placed piece | The other player only |
+
+Clients run their own game. The Worker owns `GameRoomState` and routes each `SessionPayload`. This happens in the room's Durable Object, which holds both connections.
+
+## Connecting
+
+1. `POST /api/rooms` returns `201 { "roomId": "QKRTAB" }`.
+2. Open a WebSocket to `/ws/QKRTAB`.
+3. Send `join`. The server answers with `joined`, then `game_room_state`.
+4. Send the text `ping` every 2 seconds. The server answers `pong`. After 5 seconds of silence during a match, the player counts as disconnected.
+
+Messages are JSON text, up to 4,096 characters. Unknown fields are rejected.
+
+## GameRoomState
+
+```json
+{
+  "type": "game_room_state", "version": 1, "revision": 42,
+  "roomId": "QKRTAB", "matchId": "m1", "status": "playing",
+  "players": {
+    "player1": { "name": "JollyPanda42", "score": 1200, "ready": true, "connection": "connected" },
+    "player2": { "name": "LuckyFox17", "score": 800, "ready": true, "connection": "connected" }
+  },
+  "nextShapes": { "startIndex": 38, "queue": ["T", "I", "S", "O", "L", "J", "Z", "T", "I", "S", "O", "Z", "J", "T", "L", "I", "O", "S"] },
+  "winner": null, "reason": null, "startsInMs": 0, "reconnectWithinMs": null
+}
+```
+
+| Field | Meaning | Players | Worker |
+|---|---|---|---|
+| `revision` | Goes up with every change. Ignore a state older than the one you have | Read | Write |
+| `matchId` | Null before the first match. Never changes during a match | Read | Write once per match |
+| `status` | See [Status changes](#status-changes) | Read | Write |
+| `players[id]` | Null when the seat is empty | Read | Write |
+| `players[id].ready` | Ready to start, or to play again | Read, set by sending `ready` | Write |
+| `players[id].connection` | `connected` or `disconnected` | **Read and write, own only** | Write, when a connection drops |
+| `nextShapes` | The shape sequence both players share | Read | Write |
+| `winner` | Set when `finished` | Read | Write |
+| `reason` | Set when `finished`, `failed` or `closed` | Read | Write |
+| `startsInMs` | Countdown left. Set when `playing` | Read | Write |
+| `reconnectWithinMs` | Time left before the match ends. Set in `connection_error` | Read | Write |
+
+It is sent to both players when anyone joins, and when the status, connectivity, `ready`, seats or shape queue change. A new score alone doesn't trigger it, because `SessionPayload` already carries that.
+
+### Next shapes
+
+Both players get the same shapes in the same order. The faster player is just further along.
+
+With `seq` as the number of pieces you have locked:
+
+```
+current shape = queue[seq - startIndex]
+next shape    = queue[seq + 1 - startIndex]
+```
+
+There are always at least 14 shapes past the leading player. `startIndex` moves up as old shapes are dropped.
+
+## SessionPayload
+
+Sent each time a piece locks, even if it cleared nothing.
+
+```json
+{ "type": "session_payload", "matchId": "m1", "seq": 41, "ackSeq": 37, "myScore": 1200, "currentClearedLines": 2 }
+```
+
+The other player receives:
+
+```json
+{ "type": "session_payload", "matchId": "m1", "seq": 41, "enemyScore": 1200, "enemyClearedLines": 2 }
+```
+
+| Field | Meaning |
+|---|---|
+| `seq` | Pieces the sender has locked in this match: 1, 2, 3 and so on |
+| `ackSeq` | `seq` of the newest payload received from the enemy, or 0 |
+| `myScore` / `enemyScore` | Total score |
+| `currentClearedLines` / `enemyClearedLines` | Lines cleared by this piece, 0 to 4 |
+
+Each client works out its own garbage from `enemyClearedLines`.
+
+### Routing
+
+1. The sender is known from the connection, never from the message.
+2. An old `matchId` is ignored. A `seq` already received is ignored. If one is missing, the server sends `resend`.
+3. The sender's `score` in `GameRoomState` is updated.
+4. `my…` fields become `enemy…` fields, and the payload goes to the other player only.
+5. The server keeps the payload until the receiver's `ackSeq` covers it, and sends it again after a reconnect.
+
+### What the client must do
+
+- Keep the last 50 payloads it sent.
+- On `resend { afterSeq }`, send every payload after `afterSeq` again, in order. Then repeat `topped_out` if it had been sent.
+- Ignore an enemy payload whose `seq` it already has.
+
+## Other messages
+
+| From | Message | Purpose |
+|---|---|---|
+| Client | `join { version, name, token?, ackSeq? }` | Take a seat, or take the same seat back with `token` |
+| Client | `ready` | Start, or play again |
+| Client | `connection { status }` | Say you are `disconnected` (tab hidden) or `connected` (back) |
+| Client | `topped_out { matchId, seq }` | You lost. Send it after the payload for your last piece |
+| Client | `leave` | Give up the seat. Loses the match if one is running |
+| Server | `joined { playerId, token, lastSeq }` | Which player you are. Keep `token` private, in `sessionStorage` |
+| Server | `resend { afterSeq }` | Payloads after this one are missing |
+| Server | `error { code }` | The message was refused |
+
+### Error and close codes
+
+| Error | Meaning |
+|---|---|
+| `bad_message` | Wrong format, or not allowed now |
+| `version_unsupported` | The client is out of date and needs a reload |
+| `not_joined` | Send `join` first |
+| `room_not_found`, `room_full`, `room_unavailable` | Can't join this room |
+
+| Close code | Meaning | Reconnect? |
+|---|---|---|
+| 1000 | You left, or the room closed | No |
+| 1008 | Too many or too many bad messages, or wrong version | No |
+| 1011 | Server error | Yes |
+| 4001 | Another tab or connection took this seat | No |
+| 4003, 4004 | Room full or unavailable, room not found | No |
+| 4008 | No pings arrived | Yes |
+| Anything else | Connection lost | Yes, with growing, slightly random delays |
+
+## Status changes
+
+| From | To | When |
+|---|---|---|
+| `waiting` | `ready` | The second player joins |
+| `ready` | `playing` | Both sent `ready` and are connected |
+| `ready` | `waiting` | A player leaves |
+| `playing` | `connection_error` | A player disconnects. Both games pause |
+| `connection_error` | `playing` | Both are connected again |
+| `connection_error` | `finished` | A player used up their 60 seconds: `disconnected` |
+| `connection_error` | `failed` | Both are gone when the time runs out: `both_disconnected` |
+| `playing`, `connection_error` | `finished` | `topped_out` or `left` |
+| Any before `finished` | `failed` | `internal_error` or `restore_failed` |
+| `finished`, `failed` | `playing` | Both sent `ready` |
+| `finished`, `failed` | `waiting` | One wants to play again but the other has gone |
+| Any outside a match | `closed` | `expired` after 10 minutes, or `abandoned` when everyone leaves |
+
+`failed` is the fallback when a match can't go on. It has no winner. Both can send `ready` to try again, except after `restore_failed`.
+
+## Disconnecting and coming back
+
+- Each player has **60 seconds in total per match**. Hiding the tab uses the same time.
+- Both games freeze during `connection_error`, and start again after a 3-second countdown (`startsInMs`).
+- To come back:
+  1. Connect and send `join` with `token` and `ackSeq`.
+  2. Restore the game, and send payloads after `lastSeq` from `joined`.
+  3. Send `connection` with `connected`. Play doesn't resume before this.
+- Outside a match, a seat is kept for 30 seconds after its connection is lost.
+- If both players top out together, the first `topped_out` to arrive loses.
+
+## Not sent
+
+- **The enemy's board.** Only the name, score and cleared lines are available.
+- **Your own board.** The server doesn't have it. To survive a page reload, the client must save its game in `sessionStorage`. If it can't restore the game, it should send `leave`.
