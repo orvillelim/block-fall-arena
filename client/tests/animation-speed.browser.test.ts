@@ -18,7 +18,7 @@ afterEach(() => {
 
 /** Drops an I into a gap, which starts the bounce and line-clear animations. */
 function animateLineClear() {
-  const game = startGame('I', ['JJJ....JJJ']);
+  const game = startGame('I', ['J.........', 'JJJ....JJJ']);
   const animation = new BoardAnimation(game);
   press(game, 'hardDrop');
   return { game, animation };
@@ -28,7 +28,7 @@ function animateLineClear() {
 const shown = (animation: BoardAnimation) => ({
   bounce: animation.bounce.toFixed(6),
   clearing: animation.clearing?.strength.toFixed(6),
-  lift: animation.rowLift(5).toFixed(6),
+  lift: animation.lift(0, 19).toFixed(6),
 });
 
 describe('animation speed setting', () => {

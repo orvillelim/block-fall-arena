@@ -99,7 +99,7 @@ A board is exactly 200 characters: 20 rows of 10 squares, starting at the top le
 | `I` `O` `T` `S` `Z` `J` `L` | A block of that shape |
 | `X` | Garbage |
 
-It is the board once lines are cleared and garbage is added. The falling piece isn't included. It has [its own message](#fallingpiece).
+It is the board once lines are cleared and garbage is added. Blocks that a cleared line leaves without any connection to the floor fall until they land. If they fill a row, it clears too, but isn't counted in `currentClearedLines` or the score. The falling piece isn't included. It has [its own message](#fallingpiece).
 
 ### Garbage
 

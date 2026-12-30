@@ -57,16 +57,29 @@ describe('line clear animation', () => {
   it('drops the rows above into place without going back up', () => {
     const { animation, draw } = clearBottomRow();
     animation.advance(FLASH_MS);
-    let lift = animation.rowLift(19);
+    let lift = animation.lift(0, 19);
     expect(lift).toBe(1);
     for (let ms = 0; ms < FALL_MS; ms += 10) {
       animation.advance(10);
-      expect(animation.rowLift(19)).toBeLessThan(lift);
-      lift = animation.rowLift(19);
+      expect(animation.lift(0, 19)).toBeLessThan(lift);
+      lift = animation.lift(0, 19);
     }
     expect(lift).toBe(0);
     settle(animation);
     expect(draw()).toEqual(picture('T.......SS', 'TT......SS'));
+  });
+
+  it('drops a block the row held up into the hole below', () => {
+    const game = startGame('I', ['.T........', 'TTT....TTT', 'O.OOOOOOO.']);
+    const animation = new BoardAnimation(game);
+    press(game, 'hardDrop');
+    const draw = () => board.draw({ grid: game.board.grid, piece: null, shadow: null }, animation);
+    animation.advance(FLASH_MS);
+    settle(animation);
+    expect(draw()).toEqual(picture('.T........', '..........', 'O.OOOOOOO.'));
+    animation.advance(FALL_MS);
+    settle(animation);
+    expect(draw()).toEqual(picture('OTOOOOOOO.'));
   });
 
   it('changes only the picture: the match has already moved on', () => {
@@ -80,6 +93,6 @@ describe('line clear animation', () => {
     const { game, animation } = clearBottomRow();
     press(game, 'hardDrop');
     expect(animation.clearing).toBeNull();
-    for (let y = 0; y < 20; y++) expect(animation.rowLift(y)).toBe(0);
+    for (let y = 0; y < 20; y++) expect(animation.lift(0, y)).toBe(0);
   });
 });
