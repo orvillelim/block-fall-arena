@@ -213,6 +213,9 @@ export class GameRoom extends DurableObject<Env> {
     } else {
       player.connection = 'connected';
       record.missingSince[playerId] = null;
+      // The other player may have got ready in the meantime. Comes before the
+      // answer below, which must not have the board of the match before.
+      this.startIfReady();
     }
     this.attach(ws, playerId);
     const mine = record.match?.latest[playerId];

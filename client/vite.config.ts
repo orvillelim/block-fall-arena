@@ -29,6 +29,9 @@ export default defineConfig({
           // Two browsers and the real game server. Starts everything itself.
           name: 'e2e',
           include: ['tests/e2e/**/*.e2e.test.ts'],
+          // Without a graphics card, a page freezes for seconds when a match opens. With more
+          // browsers at once, that gets too close to the 5 seconds after which a player counts as gone.
+          fileParallelism: false,
         },
       },
       {

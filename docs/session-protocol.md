@@ -211,7 +211,7 @@ Where a player's falling piece is now, so the other player can watch it. Both di
   1. Connect and send `join` with `token`, and with `ackSeq` if you still have the game.
   2. Send payloads after `lastSeq` from `joined`, or restore the game from `resume`.
   3. Send `connection` with `connected`. Play doesn't resume before this.
-- Outside a match, a seat is kept for 30 seconds after its connection is lost.
+- Outside a match, a seat is kept for 30 seconds after its connection is lost. A player who had sent `ready` still counts as ready when they come back, so the match can start at once.
 - Once the seat is free, anyone can take it, also after a match.
 - If both players top out together, the first `topped_out` to arrive loses.
 
