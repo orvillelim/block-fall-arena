@@ -36,6 +36,8 @@ export interface ConnectionHandlers {
 
 export class Connection {
   private socket: WebSocket | null = null;
+  /** Removes every listener from the current socket. */
+  private listeners = new AbortController();
   private ended = false;
   private failures = 0;
   private pingTimer: ReturnType<typeof setInterval> | undefined;
@@ -81,26 +83,23 @@ export class Connection {
     this.socket = socket;
     this.expectAnswer(CONNECT_TIMEOUT_MS);
 
-    // A socket that was given up on can still send events much later. They are ignored.
-    const listen = <K extends keyof WebSocketEventMap>(type: K, listener: (event: WebSocketEventMap[K]) => void) =>
-      socket.addEventListener(type, (event) => {
-        if (this.socket === socket) listener(event);
-      });
-    listen('open', () => {
+    this.listeners = new AbortController();
+    const { signal } = this.listeners;
+    socket.addEventListener('open', () => {
       this.answered();
       this.ping();
       this.pingTimer = setInterval(() => this.ping(), PING_INTERVAL_MS);
       this.handlers.onOpen();
-    });
-    listen('message', ({ data }) => this.receive(data as string));
-    listen('close', ({ code }) => {
+    }, { signal });
+    socket.addEventListener('message', ({ data }) => this.receive(data as string), { signal });
+    socket.addEventListener('close', ({ code }) => {
       if (FINAL_CODES.includes(code)) {
         this.close();
         this.handlers.onEnded(code);
       } else {
         this.lost();
       }
-    });
+    }, { signal });
   }
 
   private receive(data: string): void {
@@ -137,12 +136,20 @@ export class Connection {
     this.handlers.onLost();
   }
 
-  /** Doesn't wait for the socket to finish closing, which can take a long time on a dead network. */
+  /**
+   * Every way a connection ends comes through here. It doesn't wait for the socket to
+   * finish closing: on a dead network that can take a long time, and until then the
+   * browser keeps the socket and everything its listeners can reach.
+   */
   private dropSocket(): void {
-    clearInterval(this.pingTimer);
-    this.answered();
     const { socket } = this;
     this.socket = null;
-    socket?.close();
+    try {
+      socket?.close();
+    } finally {
+      this.listeners.abort();
+      clearInterval(this.pingTimer);
+      this.answered();
+    }
   }
 }

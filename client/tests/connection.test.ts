@@ -51,6 +51,33 @@ describe('connection', () => {
     expect(handlers.onLost).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ['is closed', () => connection.close()],
+    ['is ended by the server', () => FakeSocket.last.drop(1000)],
+  ])('leaves no timers or listeners behind when it %s', (_how, end) => {
+    const listen = vi.spyOn(FakeSocket.prototype, 'addEventListener');
+    connection.restart();
+    FakeSocket.last.open();
+    const signals = listen.mock.calls.map(([, , options]) => (options as AddEventListenerOptions).signal!);
+    expect(signals).toHaveLength(3);
+    end();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(signals.every(({ aborted }) => aborted)).toBe(true);
+    listen.mockRestore();
+  });
+
+  it('cleans up even if closing the socket fails', () => {
+    const socket = FakeSocket.last;
+    socket.open();
+    vi.spyOn(socket, 'close').mockImplementation(() => {
+      throw new Error('broken');
+    });
+    expect(() => connection.close()).toThrow('broken');
+    expect(vi.getTimerCount()).toBe(0);
+    socket.receive(roomState());
+    expect(handlers.onMessage).not.toHaveBeenCalled();
+  });
+
   it('gives up on a connection that never opens', () => {
     vi.advanceTimersByTime(10_500);
     expect(FakeSocket.all).toHaveLength(2);
