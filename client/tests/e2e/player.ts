@@ -27,6 +27,9 @@ export class Player {
 
   private constructor(readonly page: Page) {
     page.on('pageerror', (error) => this.problems.push(error.message));
+    page.on('console', (message) => {
+      if (message.text().includes('Content Security Policy')) this.problems.push(message.text());
+    });
     page.on('websocket', (socket) => {
       const read = (data: string | Buffer, own: boolean) => {
         const text = String(data);

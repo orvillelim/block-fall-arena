@@ -22,6 +22,7 @@ export default {
 async function createRoom(request: Request, env: Env): Promise<Response> {
   if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
   if (request.method !== 'POST') return Response.json({ error: 'method_not_allowed' }, { status: 405 });
+  if (!(await isWithin(env.ROOM_LIMIT, request))) return tooManyRequests();
 
   // IDs are short enough to type, so a new one can already be in use.
   for (let i = 0; i < CREATE_ATTEMPTS; i++) {
@@ -33,12 +34,24 @@ async function createRoom(request: Request, env: Env): Promise<Response> {
   return Response.json({ error: 'try_again' }, { status: 503 });
 }
 
-function connect(request: Request, env: Env, roomId: string): Response | Promise<Response> {
+async function connect(request: Request, env: Env, roomId: string): Promise<Response> {
   if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
     return Response.json({ error: 'websocket_required' }, { status: 426 });
   }
   if (!isRoomId(roomId)) return Response.json({ error: 'bad_room_id' }, { status: 400 });
+  // Also slows down guessing room IDs.
+  if (!(await isWithin(env.CONNECT_LIMIT, request))) return tooManyRequests();
   return env.GAME_ROOM.getByName(roomId).fetch(request);
+}
+
+/** Checked before any room is reached, so a flood of requests can't wake up rooms. */
+async function isWithin(limit: RateLimit, request: Request): Promise<boolean> {
+  const { success } = await limit.limit({ key: request.headers.get('CF-Connecting-IP') ?? 'unknown' });
+  return success;
+}
+
+function tooManyRequests(): Response {
+  return Response.json({ error: 'too_many_requests' }, { status: 429, headers: { 'Retry-After': '60' } });
 }
 
 /** Browsers always send Origin on WebSockets, so this stops other sites using a visitor's browser. */

@@ -1,10 +1,10 @@
 {
-  "name": "@tetris-arena/server",
+  "name": "@blockfall-arena/server",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --port 8797",
+    "dev": "mkdir -p ../client/dist && wrangler dev --port 8797 --var ALLOWED_ORIGINS:http://localhost:5173",
     "types": "wrangler types",
     "typecheck": "wrangler types && tsc --noEmit",
     "test": "vitest run",

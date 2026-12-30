@@ -1,5 +1,5 @@
 /** Shown in the page title and on the menu. */
-export const DISPLAY_NAME = 'Tetris Arena';
+export const DISPLAY_NAME = 'Blockfall Arena';
 
 /** Settings that apply everywhere. */
 export const settings = {

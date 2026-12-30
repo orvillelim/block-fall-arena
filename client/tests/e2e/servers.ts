@@ -1,40 +1,22 @@
-/** Starts the real game server and the page, on ports that don't clash with a running `npm run dev`. */
+/** Runs the Worker with the built page, as it will be deployed. On a port that doesn't clash with `npm run dev:server`. */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createServer } from 'vite';
 
-const PAGE_PORT = 5199;
-const GAME_PORT = 8799;
-export const SITE = `http://localhost:${PAGE_PORT}/`;
+const PORT = 8799;
+export const SITE = `http://localhost:${PORT}/`;
 
 const folder = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export class Servers {
   private gameServer: ChildProcess | null = null;
 
-  private constructor(
-    private readonly saved: string,
-    private readonly closePage: () => Promise<void>,
-  ) {}
+  private constructor(private readonly saved: string) {}
 
   static async start(): Promise<Servers> {
-    const page = await createServer({
-      root: folder('../..'),
-      logLevel: 'error',
-      server: {
-        port: PAGE_PORT,
-        strictPort: true,
-        proxy: {
-          '/api': `http://localhost:${GAME_PORT}`,
-          '/ws': { target: `ws://localhost:${GAME_PORT}`, ws: true },
-        },
-      },
-    });
-    await page.listen();
-    const servers = new Servers(await mkdtemp(join(tmpdir(), 'arena-e2e-')), () => page.close());
+    const servers = new Servers(await mkdtemp(join(tmpdir(), 'arena-e2e-')));
     await servers.startGameServer();
     return servers;
   }
@@ -42,13 +24,13 @@ export class Servers {
   async startGameServer(): Promise<void> {
     const server = spawn(
       folder('../../../server/node_modules/.bin/wrangler'),
-      ['dev', '--port', String(GAME_PORT), '--persist-to', this.saved, '--var', `ALLOWED_ORIGINS:${SITE.slice(0, -1)}`],
+      ['dev', '--port', String(PORT), '--persist-to', this.saved],
       // In a group of its own, so the processes it starts can be stopped with it.
       { cwd: folder('../../../server'), stdio: 'ignore', detached: true },
     );
     this.gameServer = server;
     for (let i = 0; i < 150; i++) {
-      const isUp = await fetch(`http://localhost:${GAME_PORT}/api/health`).then(({ ok }) => ok, () => false);
+      const isUp = await fetch(`${SITE}api/health`).then(({ ok }) => ok, () => false);
       if (isUp) return;
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
@@ -67,7 +49,6 @@ export class Servers {
 
   async stop(): Promise<void> {
     await this.stopGameServer();
-    await this.closePage();
     await rm(this.saved, { recursive: true, force: true });
   }
 }
