@@ -2,8 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameRoomState } from '../../shared/src/room-state';
 import { FALL_MS } from '../src/game/constants';
-import { RoomSession } from '../src/services/roomSession';
-import { loadSeat } from '../src/services/savedMatch';
+import { loadSeat, RoomSession } from '../src/services/roomSession';
 import { FakeSocket } from './helpers/fakeSocket';
 import { press } from './helpers/game';
 import { enemyPayload, player, roomState } from './helpers/session';

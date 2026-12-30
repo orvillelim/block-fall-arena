@@ -1,6 +1,7 @@
 import type { IncomingPayload } from '../../../shared/src/protocol';
 import type { GameRoomState, Player, Shape } from '../../../shared/src/room-state';
-import { OnlineMatch } from '../../src/services/onlineMatch';
+import { Game } from '../../src/game/main';
+import type { Match } from '../../src/services/roomSession';
 import type { MatchView } from '../../src/ui/matchText';
 import { shapesFrom } from './game';
 
@@ -46,7 +47,13 @@ export const enemyPayload = (seq: number, more: Partial<IncomingPayload> = {}): 
 /** What the game screen needs, without a connection. */
 export function matchView(more: Partial<GameRoomState>): MatchView & { ready(): void } {
   const state = roomState(more);
-  const match = new OnlineMatch({ matchId: 'm1', shapeAt: shapesFrom('O'), send() {}, save() {} });
+  const match: Match = {
+    matchId: 'm1',
+    game: new Game({ shapeAt: shapesFrom('O') }),
+    enemy: { seq: 0, score: 0, board: '.'.repeat(200) },
+    sent: [],
+    toppedOut: false,
+  };
   return {
     state,
     match,
