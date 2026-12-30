@@ -128,5 +128,5 @@ describe('turning next to something', () => {
 it('ends the match when a new piece has no room to enter', () => {
   const game = startGame('O', Array<string>(ROWS - 2).fill('JJJJJJJJJ.'));
   press(game, 'hardDrop');
-  expect(game.result).toBe('lost');
+  expect(game.isLost).toBe(true);
 });

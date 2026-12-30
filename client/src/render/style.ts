@@ -12,6 +12,8 @@ export const PIECE_COLORS: Record<ShapeName, string> = {
   L: '#ff9a2e',
 };
 
+export const GARBAGE_COLOR = '#9a94ad';
+
 export const BOARD = {
   panel: '#0b0820',
   square: '#17112f',

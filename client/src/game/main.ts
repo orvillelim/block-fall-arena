@@ -2,11 +2,20 @@
  * Entry point for the game. Everything outside this folder starts a match, sends
  * actions and reads state through `Game`, and only `Game` changes that state.
  */
-import { FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS, SOFT_FALL_MS } from './constants';
-import { clearLines, emptyGrid, fits, landingPosition, lockPiece, type Grid } from './grid';
-import { PieceBag } from './pieceBag';
-import { pointsForLines } from './scoring';
-import { pieceCells, spawnPiece, turnCandidates, type Piece, type Turn } from './shapes';
+import { COLS, FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS, SOFT_FALL_MS } from './constants';
+import {
+  addGarbageRows,
+  boardFromText,
+  boardToText,
+  clearLines,
+  emptyGrid,
+  fits,
+  landingPosition,
+  lockPiece,
+  type Grid,
+} from './grid';
+import { garbageForLines, pointsForLines } from './scoring';
+import { pieceCells, spawnPiece, turnCandidates, type Piece, type ShapeName, type Turn } from './shapes';
 
 export type Action =
   | 'left'
@@ -16,8 +25,6 @@ export type Action =
   | 'softDropStart'
   | 'softDropStop'
   | 'hardDrop';
-
-export type Result = 'won' | 'lost';
 
 /** What a board needs to be drawn. */
 export interface BoardState {
@@ -35,24 +42,48 @@ export interface GameEvents {
   /** `rows` are row numbers before removal; `before` still contains those rows. */
   linesCleared: { rows: number[]; before: Grid };
   scoreChanged: { score: number };
-  ended: { result: Result; score: number };
+  /** Garbage waiting to land has changed. */
+  garbageChanged: { waiting: number };
+  /** Garbage rows have pushed the board up. */
+  garbageAdded: { rows: number };
+  /** The board after each locked piece, with lines cleared and garbage added. Even the losing piece. */
+  settled: { seq: number; clearedLines: number; score: number; grid: Grid };
+  /** The player has lost. */
+  toppedOut: { seq: number };
 }
 
 type Listener<K extends keyof GameEvents> = (event: GameEvents[K]) => void;
 
+/** Enough to continue a match after the page reloads. The falling piece starts again from the top. */
+export interface GameSnapshot {
+  board: string;
+  score: number;
+  seq: number;
+  waitingGarbage: number;
+}
+
 export interface GameOptions {
+  /** The shape at a position in the match's sequence, or null if it hasn't arrived yet. */
+  shapeAt: (index: number) => ShapeName | null;
+  /** Continues an earlier match. */
+  from?: GameSnapshot;
+  /** Picks the gap in each garbage row. */
   random?: () => number;
-  grid?: Grid;
 }
 
 export class Game {
-  private readonly bag: PieceBag;
+  private readonly shapeAt: GameOptions['shapeAt'];
+  private readonly random: () => number;
   private readonly listeners = new Map<keyof GameEvents, Set<Listener<never>>>();
   private grid: Grid;
   private piece: Piece | null = null;
   private shadow: Piece | null = null;
-  private currentScore = 0;
-  private finalResult: Result | null = null;
+  private currentScore: number;
+  /** Pieces locked so far, which is also the position of the current shape. */
+  private seq: number;
+  private garbageWaiting: number;
+  private started = false;
+  private lost = false;
 
   private softDropping = false;
   private fallTimer = 0;
@@ -60,9 +91,13 @@ export class Game {
   private lockResets = 0;
   private lowestRow = 0;
 
-  constructor(options: GameOptions = {}) {
-    this.bag = new PieceBag(options.random);
-    this.grid = options.grid ?? emptyGrid();
+  constructor({ shapeAt, from, random = Math.random }: GameOptions) {
+    this.shapeAt = shapeAt;
+    this.random = random;
+    this.grid = from ? boardFromText(from.board) : emptyGrid();
+    this.currentScore = from?.score ?? 0;
+    this.seq = from?.seq ?? 0;
+    this.garbageWaiting = from?.waitingGarbage ?? 0;
   }
 
   get board(): BoardState {
@@ -73,9 +108,21 @@ export class Game {
     return this.currentScore;
   }
 
-  /** Null until the match has ended. */
-  get result(): Result | null {
-    return this.finalResult;
+  get waitingGarbage(): number {
+    return this.garbageWaiting;
+  }
+
+  get isLost(): boolean {
+    return this.lost;
+  }
+
+  snapshot(): GameSnapshot {
+    return {
+      board: boardToText(this.grid),
+      score: this.currentScore,
+      seq: this.seq,
+      waitingGarbage: this.garbageWaiting,
+    };
   }
 
   on<K extends keyof GameEvents>(event: K, listener: Listener<K>): () => void {
@@ -86,11 +133,15 @@ export class Game {
   }
 
   start(): void {
-    if (!this.piece && !this.finalResult) this.spawn();
+    if (this.started) return;
+    this.started = true;
+    this.spawn();
   }
 
   /** Advances the match by the time since the last call. */
   update(elapsedMs: number): void {
+    // The next shape hadn't arrived when the last piece locked.
+    if (this.started && !this.piece && !this.lost) this.spawn();
     if (!this.piece) return;
 
     if (this.isLanded(this.piece)) {
@@ -136,9 +187,9 @@ export class Game {
     }
   }
 
-  /** Ends the match in the player's favour. */
-  opponentToppedOut(): void {
-    this.end('won');
+  /** Garbage waits until the current piece locks, so the board never moves under it. */
+  addGarbage(rows: number): void {
+    if (rows > 0) this.setWaitingGarbage(this.garbageWaiting + rows);
   }
 
   private turn(turn: Turn): void {
@@ -185,27 +236,56 @@ export class Game {
     this.shadow = null;
     const locked = lockPiece(this.grid, piece);
     this.grid = locked;
+    this.seq++;
     this.emit('locked', { piece });
 
-    if (pieceCells(piece).some(([, y]) => y < 0)) {
-      this.end('lost');
-      return;
+    let clearedLines = 0;
+    let lost = pieceCells(piece).some(([, y]) => y < 0);
+    if (!lost) {
+      clearedLines = this.clearFullRows();
+      lost = this.landGarbage(clearedLines);
     }
+    this.emit('settled', { seq: this.seq, clearedLines, score: this.currentScore, grid: this.grid });
+    if (lost) this.topOut();
+    else this.spawn();
+  }
 
-    const { grid, clearedRows } = clearLines(locked);
+  private clearFullRows(): number {
+    const before = this.grid;
+    const { grid, clearedRows } = clearLines(before);
     if (clearedRows.length > 0) {
       this.grid = grid;
       this.currentScore += pointsForLines(clearedRows.length);
-      this.emit('linesCleared', { rows: clearedRows, before: locked });
+      this.emit('linesCleared', { rows: clearedRows, before });
       this.emit('scoreChanged', { score: this.currentScore });
     }
-    this.spawn();
+    return clearedRows.length;
+  }
+
+  /** Cleared lines cancel waiting garbage first. Returns true if the rest pushed blocks off the top. */
+  private landGarbage(clearedLines: number): boolean {
+    const rows = Math.max(0, this.garbageWaiting - garbageForLines(clearedLines));
+    this.setWaitingGarbage(0);
+    if (rows === 0) return false;
+    const gaps = Array.from({ length: rows }, () => Math.floor(this.random() * COLS));
+    const { grid, overflowed } = addGarbageRows(this.grid, gaps);
+    this.grid = grid;
+    this.emit('garbageAdded', { rows });
+    return overflowed;
+  }
+
+  private setWaitingGarbage(waiting: number): void {
+    if (waiting === this.garbageWaiting) return;
+    this.garbageWaiting = waiting;
+    this.emit('garbageChanged', { waiting });
   }
 
   private spawn(): void {
-    const piece = spawnPiece(this.bag.next());
+    const shape = this.shapeAt(this.seq);
+    if (!shape) return;
+    const piece = spawnPiece(shape);
     if (!fits(this.grid, piece)) {
-      this.end('lost');
+      this.topOut();
       return;
     }
     this.piece = piece;
@@ -217,12 +297,11 @@ export class Game {
     this.emit('spawned', { piece });
   }
 
-  private end(result: Result): void {
-    if (this.finalResult) return;
-    this.finalResult = result;
+  private topOut(): void {
+    this.lost = true;
     this.piece = null;
     this.shadow = null;
-    this.emit('ended', { result, score: this.currentScore });
+    this.emit('toppedOut', { seq: this.seq });
   }
 
   private emit<K extends keyof GameEvents>(event: K, payload: GameEvents[K]): void {

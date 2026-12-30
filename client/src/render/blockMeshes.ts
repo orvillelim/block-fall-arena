@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { COLS, ROWS } from '../game/constants';
+import { GARBAGE, type BlockName } from '../game/grid';
 import type { BoardState } from '../game/main';
-import { pieceCells, SHAPE_NAMES, type ShapeName } from '../game/shapes';
+import { pieceCells, SHAPE_NAMES } from '../game/shapes';
 import type { BoardAnimation } from './animation';
-import { BLOCK_BRIGHTNESS, BOARD, GLOW_OPACITY, PIECE_COLORS, SHADOW } from './style';
+import { BLOCK_BRIGHTNESS, BOARD, GARBAGE_COLOR, GLOW_OPACITY, PIECE_COLORS, SHADOW } from './style';
 
 /** A full grid, a piece above it, and four rows still fading out. */
 const MAX_BLOCKS = COLS * ROWS + 4 + COLS * 4;
@@ -124,9 +125,10 @@ export class BlockMeshes {
     MAX_BLOCKS,
     0.27,
   );
-  private readonly colors = Object.fromEntries(
-    SHAPE_NAMES.map((name) => [name, new THREE.Color(PIECE_COLORS[name])]),
-  ) as Record<ShapeName, THREE.Color>;
+  private readonly colors = Object.fromEntries([
+    ...SHAPE_NAMES.map((name) => [name, new THREE.Color(PIECE_COLORS[name])]),
+    [GARBAGE, new THREE.Color(GARBAGE_COLOR)],
+  ]) as Record<BlockName, THREE.Color>;
 
   constructor() {
     this.panel.position.z = -0.5;
@@ -174,7 +176,7 @@ export class BlockMeshes {
   }
 
   /** `flash` whitens the block, from 0 to 1. */
-  private addBlock(x: number, y: number, shape: ShapeName, flash = 0, scale = 1): void {
+  private addBlock(x: number, y: number, shape: BlockName, flash = 0, scale = 1): void {
     const color = this.colors[shape].clone().lerp(WHITE, flash * 0.8);
     this.glow.add(x, y, color, scale);
     const brightness = BLOCK_BRIGHTNESS + (1 - BLOCK_BRIGHTNESS) * flash;

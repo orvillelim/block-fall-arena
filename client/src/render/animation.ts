@@ -4,8 +4,8 @@
  */
 import { settings } from '../config';
 import type { Game } from '../game/main';
-import type { Grid } from '../game/grid';
-import { pieceCells, type ShapeName } from '../game/shapes';
+import type { BlockName, Grid } from '../game/grid';
+import { pieceCells, type Point } from '../game/shapes';
 
 const GLIDE_MS = 35;
 const BOUNCE_MS = 70;
@@ -26,7 +26,7 @@ export const animationMs = (normalMs: number): number => normalMs / settings.ani
 export interface ClearingCell {
   x: number;
   y: number;
-  shape: ShapeName;
+  shape: BlockName;
 }
 
 interface LineClear {
@@ -54,7 +54,7 @@ export class BoardAnimation {
   /** How far the whole board is pushed down, in squares. */
   bounce = 0;
 
-  private pop: { age: number; cells: Set<string> } | null = null;
+  private pop: { age: number; cells: readonly Point[] } | null = null;
   private clear: LineClear | null = null;
   private readonly unsubscribe: (() => void)[];
 
@@ -73,7 +73,7 @@ export class BoardAnimation {
         this.bounce = BOUNCE_DEPTH * Math.min(1, rows / FULL_BOUNCE_ROWS);
       }),
       game.on('locked', ({ piece }) => {
-        this.pop = { age: 0, cells: new Set(pieceCells(piece).map(String)) };
+        this.pop = { age: 0, cells: pieceCells(piece) };
         // Rows still falling from the last clear would carry the new blocks with them.
         this.clear = null;
       }),
@@ -82,6 +82,7 @@ export class BoardAnimation {
         this.pop = null;
         this.clear = { age: 0, cells: cellsInRows(before, rows), fell: rowsFallen(rows, before.length) };
       }),
+      game.on('garbageAdded', ({ rows }) => this.moveUp(rows)),
     ];
   }
 
@@ -98,7 +99,7 @@ export class BoardAnimation {
 
   /** 1 when the square has just locked, fading to 0. */
   popStrength(x: number, y: number): number {
-    return this.pop?.cells.has(`${x},${y}`) ? 1 - this.pop.age / POP_MS : 0;
+    return this.pop?.cells.some(([px, py]) => px === x && py === y) ? 1 - this.pop.age / POP_MS : 0;
   }
 
   /** How many squares above its real position to draw a row. */
@@ -112,6 +113,15 @@ export class BoardAnimation {
   get clearing(): { cells: ClearingCell[]; strength: number } | null {
     if (!this.clear || this.clear.age >= CLEAR_FLASH_MS) return null;
     return { cells: this.clear.cells, strength: 1 - this.clear.age / CLEAR_FLASH_MS };
+  }
+
+  /** Keeps running effects in line with a board that garbage has pushed up. */
+  private moveUp(rows: number): void {
+    if (this.pop) this.pop.cells = this.pop.cells.map(([x, y]) => [x, y - rows]);
+    if (this.clear) {
+      this.clear.cells = this.clear.cells.flatMap((cell) => (cell.y >= rows ? [{ ...cell, y: cell.y - rows }] : []));
+      this.clear.fell = [...this.clear.fell.slice(rows), ...Array<number>(rows).fill(0)];
+    }
   }
 
   dispose(): void {

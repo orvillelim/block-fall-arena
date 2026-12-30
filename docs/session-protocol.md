@@ -193,4 +193,4 @@ Each client works out its own garbage from `enemyClearedLines`. The server has n
 ## Not sent
 
 - **The enemy's falling piece.** Only their locked blocks are sent.
-- **Your own board.** The server only passes it on, and doesn't keep it. To survive a page reload, the client must save its game in `sessionStorage`. If it can't restore the game, it should send `leave`.
+- **Your own board.** The server only keeps it until the other player has it. To survive a page reload, the client must save its game in `sessionStorage`. If it can't restore the game, it should send `leave`.

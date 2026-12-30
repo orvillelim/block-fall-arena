@@ -1,19 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS } from '../src/game/constants';
 import { Game } from '../src/game/main';
-import { PieceBag } from '../src/game/pieceBag';
-import { SHAPE_NAMES } from '../src/game/shapes';
-import { press, startGame } from './helpers/game';
-
-describe('piece bag', () => {
-  it('deals every shape once per set', () => {
-    const bag = new PieceBag();
-    for (let set = 0; set < 5; set++) {
-      const dealt = Array.from({ length: 7 }, () => bag.next());
-      expect(dealt.sort()).toEqual([...SHAPE_NAMES].sort());
-    }
-  });
-});
+import type { ShapeName } from '../src/game/shapes';
+import { press, shapesFrom, startGame } from './helpers/game';
 
 /** Lets the piece fall until it rests, without starting the lock delay. */
 function fallToRest(game: Game): void {
@@ -50,21 +39,60 @@ describe('match', () => {
   });
 
   it('is lost once when the stack reaches the top', () => {
-    const game = new Game();
-    const results: string[] = [];
-    game.on('ended', ({ result }) => results.push(result));
-    game.start();
+    const game = startGame('T');
+    const settled: number[] = [];
+    const lostAt: number[] = [];
+    game.on('settled', ({ seq }) => settled.push(seq));
+    game.on('toppedOut', ({ seq }) => lostAt.push(seq));
     press(game, 'hardDrop', 50);
-    expect(results).toEqual(['lost']);
-    expect(game.result).toBe('lost');
+    // Every piece is reported, the losing one included, and nothing after it.
+    expect(settled).toEqual(settled.map((_, i) => i + 1));
+    expect(lostAt).toEqual([settled.length]);
+    expect(game.isLost).toBe(true);
+    expect(game.board.piece).toBeNull();
+    game.update(FALL_MS);
     expect(game.board.piece).toBeNull();
   });
+});
 
-  it('is won when the opponent tops out, and stays won', () => {
-    const game = new Game();
+describe('shapes', () => {
+  it('come from the shared sequence, one position per locked piece', () => {
+    const asked: number[] = [];
+    const game = new Game({ shapeAt: (index) => (asked.push(index), 'O') });
     game.start();
-    game.opponentToppedOut();
-    press(game, 'hardDrop', 50);
-    expect(game.result).toBe('won');
+    press(game, 'hardDrop', 3);
+    expect(asked).toEqual([0, 1, 2, 3]);
+  });
+
+  it('are waited for when they arrive late', () => {
+    const shapes: ShapeName[] = ['O'];
+    const game = new Game({ shapeAt: (index) => shapes[index] ?? null });
+    game.start();
+    press(game, 'hardDrop', 2);
+    game.update(FALL_MS);
+    expect(game.board.piece).toBeNull();
+    expect(game.isLost).toBe(false);
+    shapes.push('T');
+    game.update(1);
+    expect(game.board.piece?.shape).toBe('T');
+  });
+});
+
+describe('snapshot', () => {
+  it('continues the match with the same piece from the top', () => {
+    const game = startGame('T', ['JJJ....JJJ']);
+    press(game, 'hardDrop', 3);
+    game.addGarbage(2);
+    game.update(FALL_MS);
+
+    const from = JSON.parse(JSON.stringify(game.snapshot()));
+    const restored = new Game({ shapeAt: shapesFrom('T'), from });
+    expect(restored.board.piece).toBeNull();
+    restored.start();
+    expect(restored.board.grid).toEqual(game.board.grid);
+    expect(restored.score).toBe(game.score);
+    expect(restored.waitingGarbage).toBe(2);
+    expect(restored.board.piece).toMatchObject({ shape: game.board.piece!.shape, y: 0 });
+    expect(restored.snapshot()).toEqual(from);
   });
 });
