@@ -26,7 +26,7 @@ npm run dev:client   # second terminal
 
 Open http://localhost:5173 in two windows **side by side**. A hidden tab pauses the match.
 
-The page sends `/api` and `/ws` on to the server at `localhost:8787`.
+The page sends `/api` and `/ws` on to the server at `localhost:8797`.
 
 ## Checks
 

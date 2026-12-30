@@ -7,8 +7,8 @@ export default defineConfig({
   server: {
     // The page and the game server share one address, as they will once deployed.
     proxy: {
-      '/api': 'http://localhost:8787',
-      '/ws': { target: 'ws://localhost:8787', ws: true },
+      '/api': 'http://localhost:8797',
+      '/ws': { target: 'ws://localhost:8797', ws: true },
     },
     // Vite only serves files from this folder unless told otherwise.
     fs: { allow: ['.', '../shared'] },
