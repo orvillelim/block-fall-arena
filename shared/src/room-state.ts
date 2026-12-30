@@ -1,6 +1,9 @@
 /** The room both players share. The Worker sends the same copy to each of them. */
 import { z } from 'zod';
 
+/** Zod is only installed in this folder, so anyone who needs it gets the same copy. */
+export { z };
+
 /** Raised when a change would break older clients. */
 export const PROTOCOL_VERSION = 1;
 

@@ -1,4 +1,4 @@
-import type { Status } from './shared/room-state';
+import type { Status } from '../../shared/src/room-state';
 
 /** Every status change the room may make. Anything else is a bug. */
 export const TRANSITIONS: Record<Status, readonly Status[]> = {

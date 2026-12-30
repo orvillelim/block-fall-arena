@@ -1,7 +1,7 @@
 import { runInDurableObject } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
-import { ServerMessageSchema, type ServerMessage } from '../src/shared/protocol';
-import type { GameRoomState } from '../src/shared/room-state';
+import { ServerMessageSchema, type ServerMessage } from '../../shared/src/protocol';
+import type { GameRoomState } from '../../shared/src/room-state';
 
 type MessageOf<T extends ServerMessage['type']> = Extract<ServerMessage, { type: T }>;
 

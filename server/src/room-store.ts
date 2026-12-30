@@ -1,6 +1,5 @@
-import { z } from 'zod';
-import { IncomingPayloadSchema } from './shared/protocol';
-import { GameRoomStateSchema } from './shared/room-state';
+import { IncomingPayloadSchema } from '../../shared/src/protocol';
+import { GameRoomStateSchema, z } from '../../shared/src/room-state';
 
 const perPlayer = <T extends z.ZodType>(schema: T) => z.strictObject({ player1: schema, player2: schema });
 const time = z.number();

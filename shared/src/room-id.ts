@@ -1,4 +1,4 @@
-/** Room IDs. Same letters and length as the client's `services/room.ts`. */
+/** Room IDs. The server creates them; the client checks what the player types. */
 export const ROOM_ID_LENGTH = 6;
 
 /** I, L and O are left out because they are easy to misread. */

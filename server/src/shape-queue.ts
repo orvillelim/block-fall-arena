@@ -1,5 +1,5 @@
 import { SHAPES_AHEAD } from './limits';
-import { ShapeSchema, type GameRoomState, type Shape } from './shared/room-state';
+import { ShapeSchema, type GameRoomState, type Shape } from '../../shared/src/room-state';
 
 /**
  * Makes sure there are enough shapes past the leading player. Shapes both players

@@ -1,7 +1,7 @@
 /** Puts payloads in order and turns one player's results into the other player's news. */
 import type { PrivateMatch } from './room-store';
-import type { IncomingPayload, OutgoingPayload } from './shared/protocol';
-import { otherPlayer, type PlayerId } from './shared/room-state';
+import type { IncomingPayload, OutgoingPayload } from '../../shared/src/protocol';
+import { otherPlayer, type PlayerId } from '../../shared/src/room-state';
 
 export type Routed = { result: 'accepted'; payload: IncomingPayload } | { result: 'repeat' | 'gap' };
 

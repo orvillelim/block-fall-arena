@@ -14,7 +14,7 @@ import {
   type Join,
   type OutgoingPayload,
   type ServerMessage,
-} from './shared/protocol';
+} from '../../shared/src/protocol';
 import {
   otherPlayer,
   PLAYER_IDS,
@@ -24,7 +24,7 @@ import {
   type PlayerId,
   type Reason,
   type Status,
-} from './shared/room-state';
+} from '../../shared/src/room-state';
 import { assertTransition } from './transitions';
 
 /** Added when a match is restored, so revisions sent since the last save are never reused. */

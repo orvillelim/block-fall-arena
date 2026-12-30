@@ -2,11 +2,13 @@
   "name": "tetris-arena",
   "private": true,
   "type": "module",
-  "workspaces": ["client"],
   "scripts": {
-    "dev": "npm run dev -w client",
-    "typecheck": "npm run typecheck -w client",
-    "test": "npm run test -w client",
-    "build": "npm run build -w client"
+    "setup": "npm ci --prefix shared && npm ci --prefix server && npm ci --prefix client",
+    "dev:client": "npm run dev --prefix client",
+    "dev:server": "npm run dev --prefix server",
+    "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix client",
+    "test": "npm run test --prefix server && npm run test --prefix client",
+    "test:e2e": "npm run test:e2e --prefix client",
+    "build": "npm run build --prefix client && npm run build --prefix server"
   }
 }

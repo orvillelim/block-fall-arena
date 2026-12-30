@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ClientMessageSchema } from '../src/shared/protocol';
+import { ClientMessageSchema } from '../../shared/src/protocol';
 
 const payload = {
   type: 'session_payload',

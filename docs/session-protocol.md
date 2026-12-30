@@ -1,6 +1,6 @@
 # Session protocol
 
-How the client and the server talk during a two-player match. The schemas are in `server/src/shared/`; if this page and the schemas disagree, the schemas are right.
+How the client and the server talk during a two-player match. The schemas are in `shared/src/`; if this page and the schemas disagree, the schemas are right.
 
 There are two main objects:
 
