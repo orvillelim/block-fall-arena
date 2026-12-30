@@ -56,11 +56,9 @@ export class Player {
     });
   }
 
-  /** Opens a new browser, or another window in the browser of `sharing`. */
-  static async open(browser: Browser, url: string, sharing?: Player): Promise<Player> {
+  static async open(browser: Browser, url: string): Promise<Player> {
     // Each context has its own storage, like a separate computer.
-    const context =
-      sharing?.page.context() ?? (await browser.newContext({ viewport: { width: 1100, height: 800 } }));
+    const context = await browser.newContext({ viewport: { width: 1100, height: 800 } });
     const player = new Player(await context.newPage());
     await player.page.goto(url);
     return player;

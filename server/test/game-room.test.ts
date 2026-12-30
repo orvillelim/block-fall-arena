@@ -307,6 +307,30 @@ describe('disconnecting', () => {
     expect((await back.next('session_payload')).seq).toBe(2);
   });
 
+  it('sends the game back to a player who lost it, and the garbage that wasn’t on their board yet', async () => {
+    const { roomId, one, two, matchId } = await startMatch();
+    const [mine, enemy, newest] = ['I', 'S', 'Z'].map((block) => '.'.repeat(199) + block);
+    one.lock(matchId, 1, { score: 100, lines: 1, board: enemy });
+    await two.next('session_payload');
+    two.lock(matchId, 1, { ackSeq: 1, score: 800, lines: 4, board: mine });
+    await one.next('session_payload');
+    one.lock(matchId, 2, { score: 400, lines: 3, board: newest });
+    await two.next('session_payload');
+    // This one never arrived in full: piece 2 is missing. It must not confirm anything.
+    two.lock(matchId, 3, { ackSeq: 2 });
+    await two.next('resend');
+    two.close();
+    await one.state('connection_error');
+
+    const back = await TestClient.join(roomId, { token: two.token });
+    expect(back.joined.lastSeq).toBe(1);
+    expect(back.joined.resume).toEqual({ myBoard: mine, enemyBoard: newest, enemySeq: 1 });
+    expect((await back.state('connection_error')).players.player2!.score).toBe(800);
+    expect(await back.next('session_payload')).toMatchObject({ seq: 2, enemyClearedLines: 3 });
+    // A client that still has its game says so, and keeps it.
+    expect((await TestClient.join(roomId, { token: two.token, ackSeq: 2 })).joined.resume).toBeUndefined();
+  });
+
   it('allows 60 seconds in total, not each time', async () => {
     const { roomId, one, two } = await startMatch();
     two.send({ type: 'connection', status: 'disconnected' });
@@ -388,7 +412,7 @@ describe('restarts', () => {
     await runInDurableObject(roomStub(roomId), (_, ctx) => {
       const { data } = ctx.storage.sql.exec<{ data: string }>('SELECT data FROM room').one();
       const record = JSON.parse(data);
-      record.match.lastSeq.player1 = 0;
+      record.match.latest.player1.seq = 0;
       record.match.undelivered.player2 = [];
       ctx.storage.sql.exec('UPDATE room SET data = ?', JSON.stringify(record));
     });

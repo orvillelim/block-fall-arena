@@ -24,14 +24,14 @@ afterAll(async () => {
 });
 
 /** Ana creates a room, Ben follows her link, and both get ready. */
-async function startMatch({ inOneBrowser = false } = {}): Promise<{ ana: Player; ben: Player }> {
+async function startMatch(): Promise<{ ana: Player; ben: Player }> {
   const ana = await Player.open(browser, SITE);
   players.push(ana);
   await ana.setName('Ana');
   await ana.click('Create game room');
   await ana.sees('Waiting for opponent…');
 
-  const ben = await Player.open(browser, ana.page.url(), inOneBrowser ? ana : undefined);
+  const ben = await Player.open(browser, ana.page.url());
   players.push(ben);
   await ben.setName('Ben');
   await ben.click('Join');
@@ -115,17 +115,6 @@ it('continues the match in a new tab after the old one was closed', async () => 
   await Promise.all([ana.canPlay(), ben.canPlay()]);
   const next = await ben.placePiece();
   expect(next).toMatchObject({ matchId, seq: seq + 1, myBoard: ben.plannedBoard });
-  expect([...ana.problems, ...ben.problems]).toEqual([]);
-}, 60_000);
-
-it('keeps two windows in one browser apart, also when both reload', async () => {
-  const { ana, ben } = await startMatch({ inOneBrowser: true });
-  const pieces = [await ana.placePiece(), await ben.placePiece()];
-  await Promise.all([ana.page.reload(), ben.page.reload()]);
-  await Promise.all([ana.canPlay(), ben.canPlay()]);
-  const names = [ana, ben].map((player) => player.page.locator('.you .player-name').textContent());
-  expect(await Promise.all(names)).toEqual(['Ana', 'Ben']);
-  expect([(await ana.placePiece()).seq, (await ben.placePiece()).seq]).toEqual(pieces.map(({ seq }) => seq + 1));
   expect([...ana.problems, ...ben.problems]).toEqual([]);
 }, 60_000);
 

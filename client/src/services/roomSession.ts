@@ -9,11 +9,11 @@ import {
   type FallingPiece,
   type IncomingPayload,
   type OutgoingPayload,
+  type Resume,
   type ServerMessage,
 } from '../../../shared/src/protocol';
 import {
   otherPlayer,
-  PLAYER_IDS,
   PROTOCOL_VERSION,
   type GameRoomState,
   type Player,
@@ -21,7 +21,7 @@ import {
   type Shape,
 } from '../../../shared/src/room-state';
 import { boardFromText, boardToText, emptyGrid, fits } from '../game/grid';
-import { Game, type GameEvents, type GameSnapshot } from '../game/main';
+import { Game, type GameEvents } from '../game/main';
 import { garbageForLines } from '../game/scoring';
 import type { Piece } from '../game/shapes';
 import { Connection } from './connection';
@@ -51,39 +51,9 @@ export interface Match {
   toppedOut: boolean;
 }
 
-type SavedMatch = Omit<Match, 'game' | 'enemyPiece'> & { game: GameSnapshot };
-
-/** What a player needs to take their seat back after a reload, or after closing the tab. */
-export interface SavedSeat {
-  /** Works like a password for the seat. */
-  token: string;
-  /** Kept here because every window of a browser shares the player's current name. */
-  name: string;
-  match: SavedMatch | null;
-  /** Time of the last change, to find seats nobody came back for. */
-  savedAt: number;
-}
-
-/** A sign that an open tab is using a seat. The browser removes it when that tab closes or crashes. */
-interface Hold {
-  release(): void;
-  /** Another tab was given the seat by the server, and has taken over. */
-  isLost: boolean;
-}
-
-/** A saved seat that no other tab is using. */
-export interface ClaimedSeat {
-  playerId: PlayerId;
-  saved: SavedSeat;
-  hold: Hold;
-}
-
 export interface SessionOptions {
   roomId: string;
-  /** For a new seat. A claimed one has a name already. */
   name: string;
-  /** Takes this seat back. */
-  seat: ClaimedSeat | null;
   onChange(): void;
   /** The player is no longer in the room. `reason` is for them to read. */
   onEnd(reason: string): void;
@@ -103,14 +73,10 @@ export class RoomSession {
   reconnectBy = 0;
 
   private playerId: PlayerId = 'player1';
+  /** Works like a password for the seat. */
   private token: string | undefined;
-  private saved: SavedMatch | null;
-  private readonly name: string;
-  private hold: Hold | null;
-  private hasStopped = false;
   /** Set from `joined` until the first state after it. */
-  private rejoined: { lastSeq: number; ackSeq: number } | null = null;
-  private ackSeqSent = 0;
+  private joined: { lastSeq: number; resume?: Resume } | null = null;
   private refusedBecause: ErrorCode | null = null;
   /** Runs while a new position of the falling piece waits to be sent. */
   private pieceTimer: ReturnType<typeof setTimeout> | undefined;
@@ -119,12 +85,7 @@ export class RoomSession {
   private readonly connection: Connection;
 
   constructor(private readonly options: SessionOptions) {
-    const { seat } = options;
-    if (seat) this.playerId = seat.playerId;
-    this.token = seat?.saved.token;
-    this.saved = seat?.saved.match ?? null;
-    this.name = seat?.saved.name ?? options.name;
-    this.hold = seat?.hold ?? null;
+    this.token = loadToken(options.roomId) ?? undefined;
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.connection = new Connection(options.roomId, {
       onOpen: () => {
@@ -137,7 +98,7 @@ export class RoomSession {
         this.isReconnecting = true;
         this.options.onChange();
       },
-      // The tab that replaced this one needs the saved seat.
+      // The tab that took over uses the saved token now.
       onEnded: (code) => this.end(this.whyEnded(code), code === CLOSE.replaced),
     });
   }
@@ -177,39 +138,39 @@ export class RoomSession {
     this.stop();
   }
 
-  private stop(isSeatInUse = false): void {
-    this.hasStopped = true;
+  private stop(keepToken = false): void {
     clearTimeout(this.pieceTimer);
     this.connection.close();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
-    if (!isSeatInUse) this.clearSeat();
-    this.hold?.release();
+    if (!keepToken) deleteToken(this.options.roomId);
   }
 
-  private end(reason: string, isSeatInUse = false): void {
-    this.stop(isSeatInUse);
+  private end(reason: string, keepToken = false): void {
+    this.stop(keepToken);
     this.options.onEnd(reason);
   }
 
   private join(): void {
     this.refusedBecause = null;
     this.canSendPiece = true;
-    this.ackSeqSent = this.match?.enemy.seq ?? this.saved?.enemy.seq ?? 0;
     this.connection.send({
       type: 'join',
       version: PROTOCOL_VERSION,
-      name: this.name,
+      name: this.options.name,
       token: this.token,
-      ackSeq: this.ackSeqSent,
+      // Without a match here, the server sends its own copy.
+      ackSeq: this.match?.enemy.seq,
     });
   }
 
   private receive(message: ServerMessage): void {
     switch (message.type) {
       case 'joined':
-        if (message.token !== this.token) this.takeNewSeat(message.playerId, message.token);
-        this.rejoined = { lastSeq: message.lastSeq, ackSeq: this.ackSeqSent };
-        this.saveSeat();
+        if (message.token !== this.token) this.forgetMatch();
+        this.token = message.token;
+        this.playerId = message.playerId;
+        this.joined = message;
+        saveToken(this.options.roomId, message.token);
         return;
       case 'game_room_state':
         return this.receiveState(message);
@@ -236,55 +197,48 @@ export class RoomSession {
     this.startsAt = performance.now() + (state.startsInMs ?? 0);
     this.reconnectBy = performance.now() + (state.reconnectWithinMs ?? 0);
 
-    const { rejoined } = this;
-    this.rejoined = null;
-    if (!this.findMatch(state, rejoined)) return;
-    if (rejoined) this.sendPayloadsAfter(rejoined.lastSeq);
+    const { joined } = this;
+    this.joined = null;
+    if (this.match?.matchId !== state.matchId) {
+      if (joined && this.match && state.matchId) {
+        // The server sent no copy, because it thought this client still had the match.
+        this.match = null;
+        this.connection.restart();
+        return;
+      }
+      this.match = state.matchId ? this.createMatch(state.matchId, joined) : null;
+    }
+    if (joined) this.sendPayloadsAfter(joined.lastSeq);
     this.online = true;
     this.reportConnection();
     this.options.onChange();
   }
 
-  /** Makes sure `match` is the room's match. Returns false if this state can't be used. */
-  private findMatch(state: GameRoomState, rejoined: { lastSeq: number; ackSeq: number } | null): boolean {
-    const { matchId } = state;
-    if (this.match?.matchId === matchId) return true;
-    const saved = this.saved?.matchId === matchId ? this.saved : undefined;
-    this.saved = null;
-    this.match = matchId ? this.createMatch(matchId, saved) : null;
-    this.saveSeat();
-    if (saved || !rejoined || !isRunning(state)) return true;
-
-    if (rejoined.lastSeq > 0) {
-      this.connection.send({ type: 'leave' });
-      this.end('Your game couldn’t be restored, so you lost the match.');
-      return false;
-    }
-    if (rejoined.ackSeq > 0) {
-      // That number was from an earlier match, so the server may have held back payloads from this one.
-      this.connection.restart();
-      return false;
-    }
-    return true;
-  }
-
   // --- The match ---
 
-  private createMatch(matchId: string, saved?: SavedMatch): Match {
+  private createMatch(matchId: string, joined: { lastSeq: number; resume?: Resume } | null): Match {
+    const { myBoard, enemyBoard, enemySeq } = joined?.resume ?? {
+      myBoard: EMPTY_BOARD,
+      enemyBoard: EMPTY_BOARD,
+      enemySeq: 0,
+    };
     const match: Match = {
       matchId,
-      game: new Game({ shapeAt: (index) => shapeAt(this.state!, index), from: saved?.game }),
-      enemy: saved?.enemy ?? { seq: 0, score: 0, board: boardToText(emptyGrid()) },
+      game: new Game({
+        shapeAt: (index) => shapeAt(this.state!, index),
+        // No garbage waits: it lands with each piece, and the server sends any later payloads again.
+        from: { board: myBoard, score: this.me?.score ?? 0, seq: joined?.lastSeq ?? 0, waitingGarbage: 0 },
+      }),
+      enemy: { seq: enemySeq, score: this.enemy?.score ?? 0, board: enemyBoard },
       enemyPiece: null,
-      sent: saved?.sent ?? [],
-      toppedOut: saved?.toppedOut ?? false,
+      sent: [],
+      toppedOut: false,
     };
     match.game.on('spawned', () => this.sendPieceSoon());
     match.game.on('moved', () => this.sendPieceSoon());
     match.game.on('settled', (result) => this.sendPayload(match, result));
     match.game.on('toppedOut', () => {
       match.toppedOut = true;
-      this.saveSeat();
       this.sendToppedOut(match);
     });
     return match;
@@ -313,7 +267,6 @@ export class RoomSession {
     this.options.onChange();
   }
 
-  /** Saved before it is sent, so a reload can't lose something the server already has. */
   private sendPayload(match: Match, { seq, clearedLines, score, grid }: GameEvents['settled']): void {
     const payload: OutgoingPayload = {
       type: 'session_payload',
@@ -325,7 +278,6 @@ export class RoomSession {
       myBoard: boardToText(grid),
     };
     match.sent = [...match.sent, payload].slice(-PAYLOADS_KEPT);
-    this.saveSeat();
     this.connection.send(payload);
   }
 
@@ -336,7 +288,6 @@ export class RoomSession {
     match.enemy = { seq, score: enemyScore, board: enemyBoard };
     match.enemyPiece = null;
     match.game.addGarbage(garbageForLines(enemyClearedLines));
-    this.saveSeat();
   }
 
   /** Sends everything the server is missing. */
@@ -351,55 +302,12 @@ export class RoomSession {
     this.connection.send({ type: 'topped_out', matchId, seq: game.snapshot().seq });
   }
 
-  // --- The seat ---
-
-  private saveSeat(): void {
-    // Another tab has this seat now, and saves it.
-    if (!this.token || this.hold?.isLost) return;
-    const { roomId } = this.options;
-    let match = this.saved;
-    if (this.match) {
-      const { enemyPiece: _, game, ...rest } = this.match;
-      match = { ...rest, game: game.snapshot() };
-    }
-    const seat: SavedSeat = { token: this.token, name: this.name, match, savedAt: Date.now() };
-    try {
-      localStorage.setItem(seatKey(roomId, this.playerId), JSON.stringify(seat));
-      sessionStorage.setItem(tabKey(roomId), this.playerId);
-    } catch {
-      // Storage can be blocked or full. The match goes on, but can't survive a reload.
-    }
-  }
-
-  private clearSeat(): void {
-    if (!this.token || this.hold?.isLost) return;
-    try {
-      localStorage.removeItem(seatKey(this.options.roomId, this.playerId));
-      sessionStorage.removeItem(tabKey(this.options.roomId));
-    } catch {
-      // Nothing was saved either.
-    }
-  }
-
-  /** The server gave this player a new seat, so the old one is gone, and everything about it. */
-  private takeNewSeat(playerId: PlayerId, token: string): void {
-    this.clearSeat();
+  /** The old seat is gone, and its match with it. This is a new one. */
+  private forgetMatch(): void {
     this.state = null;
     this.match = null;
-    this.saved = null;
-    this.token = token;
     // Closes the old game before it is drawn again, which needs the room's state.
     this.options.onChange();
-    if (playerId === this.playerId && this.hold?.isLost === false) return;
-    this.hold?.release();
-    this.hold = null;
-    this.playerId = playerId;
-    // An older tab can still hold this seat, if it lost its connection. The server decides who has it.
-    void holdSeat(this.options.roomId, playerId, { steal: true }).then((hold) => {
-      if (this.hasStopped || this.playerId !== playerId) return hold?.release();
-      this.hold = hold;
-      this.saveSeat();
-    });
   }
 
   private readonly onVisibilityChange = (): void => {
@@ -421,88 +329,35 @@ export class RoomSession {
   }
 }
 
-/** How long a reloaded page waits for the old one to let go of the seat. */
-const RELOAD_WAIT_MS = 1000;
-/** Rooms close after 10 minutes without a match, so an older seat is certainly gone. */
-const OLD_SEAT_MS = 60 * 60 * 1000;
+const EMPTY_BOARD = boardToText(emptyGrid());
 
-const SEAT_PREFIX = 'arena.seat.';
-/** In localStorage: a saved seat. Also the name of its lock. */
-const seatKey = (roomId: string, playerId: PlayerId) => `${SEAT_PREFIX}${roomId}.${playerId}`;
-/** In sessionStorage: which seat this tab has. */
-const tabKey = (roomId: string) => `${SEAT_PREFIX}${roomId}`;
+/** Holds the last room and its token, which every tab of the browser shares. */
+const TOKEN_KEY = 'arena.token';
 
-/** Finds this browser's seat in a room, if it has one that no open tab is using. */
-export async function claimSeat(roomId: string): Promise<ClaimedSeat | null> {
-  const own = read(() => sessionStorage.getItem(tabKey(roomId)));
-  // Its own seat first, so two windows that reload don't swap.
-  const candidates = [...PLAYER_IDS].sort((a, b) => Number(b === own) - Number(a === own));
-  for (const playerId of candidates) {
-    if (!loadSeat(roomId, playerId)) continue;
-    const hold = await holdSeat(
-      roomId,
-      playerId,
-      playerId === own ? { signal: AbortSignal.timeout(RELOAD_WAIT_MS) } : { ifAvailable: true },
-    );
-    // Without locks there is no telling if another tab uses it, so only a reload is safe.
-    if (!hold && (navigator.locks || playerId !== own)) continue;
-    // Read again, because the last tab may have changed or left it in the meantime.
-    const saved = loadSeat(roomId, playerId);
-    if (saved) return { playerId, saved, hold: hold ?? { release() {}, isLost: false } };
-    hold?.release();
-  }
-  return null;
-}
-
-export function loadSeat(roomId: string, playerId: PlayerId): SavedSeat | null {
-  return read(() => JSON.parse(localStorage.getItem(seatKey(roomId, playerId)) ?? 'null') as SavedSeat | null);
-}
-
-/** Deletes seats that nobody came back for. */
-export function deleteOldSeats(): void {
-  read(() => {
-    for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(SEAT_PREFIX)) continue;
-      const seat = read(() => JSON.parse(localStorage.getItem(key)!) as SavedSeat);
-      if (!seat || !(seat.savedAt > Date.now() - OLD_SEAT_MS)) localStorage.removeItem(key);
-    }
-  });
-}
-
-/** Null if another tab holds the seat, or if the browser has no locks. */
-function holdSeat(roomId: string, playerId: PlayerId, options: LockOptions): Promise<Hold | null> {
-  return new Promise((resolve) => {
-    if (!navigator.locks) return resolve(null);
-    let hold: Hold | null = null;
-    navigator.locks
-      .request(seatKey(roomId, playerId), options, (lock) => {
-        if (!lock) return resolve(null);
-        // The browser keeps the lock until this promise is done.
-        return new Promise<void>((release) => {
-          hold = { release, isLost: false };
-          resolve(hold);
-        });
-      })
-      .catch(() => {
-        // Either the wait was too long, or another tab took the lock.
-        if (hold) hold.isLost = true;
-        resolve(null);
-      });
-  });
-}
-
-/** Storage can be blocked, or hold something unreadable. */
-function read<T>(get: () => T): T | null {
+/** The player's token for a room, or null if they have none. The server decides if it still works. */
+export function loadToken(roomId: string): string | null {
   try {
-    return get();
+    const saved = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as { roomId: string; token: string } | null;
+    return saved?.roomId === roomId ? saved.token : null;
   } catch {
     return null;
   }
+}
+
+function saveToken(roomId: string, token: string): void {
+  try {
+    localStorage.setItem(TOKEN_KEY, JSON.stringify({ roomId, token }));
+  } catch {
+    // Storage can be blocked or full. The match goes on, but can't survive a reload.
+  }
+}
+
+function deleteToken(roomId: string): void {
+  // Another tab may have joined another room since.
+  if (loadToken(roomId) !== null) localStorage.removeItem(TOKEN_KEY);
 }
 
 /** The shape at a position in the match's sequence, or null if the room doesn't hold it. */
 export function shapeAt({ nextShapes: { startIndex, queue } }: GameRoomState, index: number): Shape | null {
   return queue[index - startIndex] ?? null;
 }
-
-const isRunning = ({ status }: GameRoomState) => status === 'playing' || status === 'connection_error';

@@ -160,7 +160,7 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 | Client | `connection { status }` | Say you are `disconnected` (tab hidden) or `connected` (back) |
 | Client | `topped_out { matchId, seq }` | You lost. Send it after the payload for your last piece |
 | Client | `leave` | Give up the seat. Loses the match if one is running |
-| Server | `joined { playerId, token, lastSeq }` | Which player you are. Keep `token` private. See [Keeping the seat](#keeping-the-seat) |
+| Server | `joined { playerId, token, lastSeq, resume? }` | Which player you are. Keep `token` private. See [Keeping the seat](#keeping-the-seat) |
 | Server | `resend { afterSeq }` | Payloads after this one are missing |
 | Server | `error { code }` | The message was refused |
 
@@ -208,8 +208,8 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 - Each player has **60 seconds in total per match**. Hiding the tab uses the same time.
 - Both games freeze during `connection_error`, and start again after a 3-second countdown (`startsInMs`).
 - To come back:
-  1. Connect and send `join` with `token` and `ackSeq`.
-  2. Restore the game, and send payloads after `lastSeq` from `joined`.
+  1. Connect and send `join` with `token`, and with `ackSeq` if you still have the game.
+  2. Send payloads after `lastSeq` from `joined`, or restore the game from `resume`.
   3. Send `connection` with `connected`. Play doesn't resume before this.
 - Outside a match, a seat is kept for 30 seconds after its connection is lost.
 - Once the seat is free, anyone can take it, also after a match.
@@ -217,10 +217,9 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 
 ### Keeping the seat
 
-The client saves its `token`, name and game in `localStorage`, once per seat, so a player can come back after closing the tab. Seats older than an hour are deleted.
+The client saves only the room ID and its `token`, in `localStorage`. The server keeps each player's newest board, so the client doesn't have to.
 
-All windows of a browser share `localStorage`, but each window is its own player. So a tab holds a [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) while it uses a seat, and a tab only takes back a seat whose lock is free. `sessionStorage` remembers which seat a tab had, so two windows that reload don't swap. Without Web Locks, a player can only come back by reloading.
-
-## Not sent
-
-- **Your own board.** The server only keeps it until the other player has it. To survive a page reload, the client must save its game. If it can't restore the game, it should send `leave`.
+- On `join`, the server compares the `token` with the one it has for each seat. If it matches, the player gets the seat back, and any older tab is closed with 4001.
+- After a reload or in a new tab, leave out `ackSeq`. `joined` then has `resume`, with both boards. Start from those, with `lastSeq` as your `seq` and the scores from `game_room_state`. The payloads that follow bring any garbage that wasn't on your board yet.
+- The piece that was falling starts again from the top.
+- All windows of one browser are the same player. To try both players on one computer, open the second one in a private window or another browser.

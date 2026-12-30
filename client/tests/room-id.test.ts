@@ -2,7 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createRoomId } from '../../shared/src/room-id';
 import { parseRoomId, roomParam, roomUrl } from '../src/util';
-import { FakeLocks } from './helpers/fakeLocks';
 import { FakeSocket } from './helpers/fakeSocket';
 import { player, roomState } from './helpers/session';
 
@@ -68,8 +67,6 @@ async function create(): Promise<string> {
 /** Another browser has nothing saved. */
 function useNewBrowser(): void {
   localStorage.clear();
-  sessionStorage.clear();
-  vi.stubGlobal('navigator', { clipboard: { writeText: copyLink }, locks: new FakeLocks() });
   FakeSocket.all = [];
 }
 
@@ -80,6 +77,7 @@ let copyLink: ReturnType<typeof vi.fn<(text: string) => Promise<void>>>;
 beforeEach(() => {
   copyLink = vi.fn(async () => {});
   useNewBrowser();
+  vi.stubGlobal('navigator', { clipboard: { writeText: copyLink } });
   vi.stubGlobal('WebSocket', FakeSocket);
   answer = async () => Response.json({ roomId: createRoomId() }, { status: 201 });
   roomAnswer = async () => Response.json({ roomId: 'ABCDEF' });
@@ -297,10 +295,6 @@ describe('opening a room', () => {
     await openApp();
     await create();
     const link = location.href;
-    sessionStorage.clear();
-    const { locks } = navigator as unknown as { locks: FakeLocks };
-    await vi.waitFor(() => expect(locks.names).toHaveLength(1));
-    locks.closeTab(...locks.names);
     roomAnswer = refuse(409, 'room_full');
     FakeSocket.all = [];
     await openApp(link);

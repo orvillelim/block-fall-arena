@@ -35,7 +35,7 @@ const clearedLines = z.number().int().min(0).max(4);
  * A board as text: 20 rows of 10 squares, from the top. A letter is a block of
  * that shape, X is garbage and "." is empty. The falling piece isn't included.
  */
-const board = z.string().regex(/^[.IOTSZJLX]{200}$/);
+export const BoardSchema = z.string().regex(/^[.IOTSZJLX]{200}$/);
 
 /** What a client sends each time one of its pieces locks. */
 export const OutgoingPayloadSchema = z.strictObject({
@@ -46,7 +46,7 @@ export const OutgoingPayloadSchema = z.strictObject({
   ackSeq: count,
   myScore: count,
   currentClearedLines: clearedLines,
-  myBoard: board,
+  myBoard: BoardSchema,
 });
 export type OutgoingPayload = z.infer<typeof OutgoingPayloadSchema>;
 
@@ -57,7 +57,7 @@ export const IncomingPayloadSchema = z.strictObject({
   seq,
   enemyScore: count,
   enemyClearedLines: clearedLines,
-  enemyBoard: board,
+  enemyBoard: BoardSchema,
 });
 export type IncomingPayload = z.infer<typeof IncomingPayloadSchema>;
 
@@ -86,6 +86,7 @@ export const JoinSchema = z.strictObject({
     .pipe(z.string().min(1).max(MAX_NAME_LENGTH)),
   /** From an earlier `joined`, to take the same seat back. */
   token: z.string().max(128).optional(),
+  /** Leave this out after a reload or in a new tab, and the server sends the game back. */
   ackSeq: count.optional(),
 });
 export type Join = z.infer<typeof JoinSchema>;
@@ -122,8 +123,11 @@ export const ServerMessageSchema = z.discriminatedUnion('type', [
     token: z.string(),
     /** Your last payload the server has. Send any later ones again. */
     lastSeq: count,
+    /** The match as the server knows it, for a client that has lost its game. The scores are in the room's state. */
+    resume: z.strictObject({ myBoard: BoardSchema, enemyBoard: BoardSchema, enemySeq: count }).optional(),
   }),
   z.strictObject({ type: z.literal('resend'), afterSeq: count }),
   z.strictObject({ type: z.literal('error'), code: ErrorCodeSchema }),
 ]);
+export type Resume = NonNullable<Extract<ServerMessage, { type: 'joined' }>['resume']>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;
