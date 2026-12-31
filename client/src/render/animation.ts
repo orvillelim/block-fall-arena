@@ -4,9 +4,9 @@
  */
 import { settings } from '../config';
 import type { Game } from '../game/main';
-import { COLS } from '../game/constants';
-import type { ClearedBlock } from '../game/grid';
-import { pieceCells, type Point } from '../game/shapes';
+import { COLS } from '../../../shared/src/game/constants';
+import type { ClearedBlock } from '../../../shared/src/game/grid';
+import { pieceCells, type Point } from '../../../shared/src/game/shapes';
 
 const GLIDE_MS = 35;
 const BOUNCE_MS = 70;

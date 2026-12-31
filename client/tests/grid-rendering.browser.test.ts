@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
-import { COLS, ROWS } from '../src/game/constants';
-import { emptyGrid, gridFromText } from '../src/game/grid';
+import { COLS, ROWS } from '../../shared/src/game/constants';
+import { emptyGrid, gridFromText } from '../../shared/src/game/grid';
 import { mountBoard, picture, type MountedBoard } from './helpers/board';
 import { press, startGame } from './helpers/game';
 

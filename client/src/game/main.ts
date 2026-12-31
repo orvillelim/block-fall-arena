@@ -2,21 +2,19 @@
  * Entry point for the game. Everything outside this folder starts a match, sends
  * actions and reads state through `Game`, and only `Game` changes that state.
  */
-import { COLS, FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS, SOFT_FALL_MS } from './constants';
+import { COLS, FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS, SOFT_FALL_MS } from '../../../shared/src/game/constants';
 import {
-  addGarbageRows,
   boardFromText,
   boardToText,
-  clearAndDrop,
   emptyGrid,
   fits,
   landingPosition,
-  lockPiece,
+  settlePiece,
   type ClearedBlock,
   type Grid,
-} from './grid';
-import { garbageForLines, pointsForLines } from './scoring';
-import { pieceCells, spawnPiece, turnCandidates, type Piece, type ShapeName, type Turn } from './shapes';
+} from '../../../shared/src/game/grid';
+import { pointsForLines } from '../../../shared/src/game/scoring';
+import { spawnPiece, turnCandidates, type Piece, type ShapeName, type Turn } from '../../../shared/src/game/shapes';
 
 export type Action =
   | 'left'
@@ -240,43 +238,22 @@ export class Game {
     const piece = this.piece!;
     this.piece = null;
     this.shadow = null;
-    const locked = lockPiece(this.grid, piece);
-    this.grid = locked;
+    const gaps = Array.from({ length: this.garbageWaiting }, () => Math.floor(this.random() * COLS));
+    const { grid, clear, garbageRows, lost } = settlePiece(this.grid, piece, gaps);
+    const rows = clear?.clearedRows ?? [];
+    this.grid = grid;
     this.seq++;
     this.emit('locked', { piece });
-
-    let clearedLines = 0;
-    let lost = pieceCells(piece).some(([, y]) => y < 0);
-    if (!lost) {
-      clearedLines = this.clearFullRows();
-      lost = this.landGarbage(clearedLines);
-    }
-    this.emit('settled', { seq: this.seq, clearedLines, score: this.currentScore, grid: this.grid });
-    if (lost) this.topOut();
-    else this.spawn();
-  }
-
-  private clearFullRows(): number {
-    const { grid, clearedRows, clearedBlocks, fell } = clearAndDrop(this.grid);
-    if (clearedRows.length > 0) {
-      this.grid = grid;
-      this.currentScore += pointsForLines(clearedRows.length);
-      this.emit('linesCleared', { rows: clearedRows, blocks: clearedBlocks, fell });
+    if (clear && rows.length > 0) {
+      this.currentScore += pointsForLines(rows.length);
+      this.emit('linesCleared', { rows, blocks: clear.clearedBlocks, fell: clear.fell });
       this.emit('scoreChanged', { score: this.currentScore });
     }
-    return clearedRows.length;
-  }
-
-  /** Cleared lines cancel waiting garbage first. Returns true if the rest pushed blocks off the top. */
-  private landGarbage(clearedLines: number): boolean {
-    const rows = Math.max(0, this.garbageWaiting - garbageForLines(clearedLines));
     this.setWaitingGarbage(0);
-    if (rows === 0) return false;
-    const gaps = Array.from({ length: rows }, () => Math.floor(this.random() * COLS));
-    const { grid, overflowed } = addGarbageRows(this.grid, gaps);
-    this.grid = grid;
-    this.emit('garbageAdded', { rows });
-    return overflowed;
+    if (garbageRows > 0) this.emit('garbageAdded', { rows: garbageRows });
+    this.emit('settled', { seq: this.seq, clearedLines: rows.length, score: this.currentScore, grid });
+    if (lost) this.topOut();
+    else this.spawn();
   }
 
   private setWaitingGarbage(waiting: number): void {

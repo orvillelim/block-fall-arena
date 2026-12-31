@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
-import { garbageForLines } from '../../src/game/scoring';
+import { garbageForLines } from '../../../shared/src/game/scoring';
 import { Player, startMatch, until } from './player';
 import { openBrowser, Servers, SITE } from './servers';
 

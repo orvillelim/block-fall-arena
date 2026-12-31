@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { COLS, ROWS } from '../src/game/constants';
-import { emptyGrid, fits, gridFromText, landingPosition, lockPiece } from '../src/game/grid';
-import { pieceCells, SHAPE_NAMES, turnCandidates, type Piece, type Rotation } from '../src/game/shapes';
+import { COLS, ROWS } from '../../shared/src/game/constants';
+import { emptyGrid, fits, gridFromText, landingPosition, lockPiece } from '../../shared/src/game/grid';
+import { pieceCells, SHAPE_NAMES, turnCandidates, type Piece, type Rotation } from '../../shared/src/game/shapes';
 import { press, startGame } from './helpers/game';
 
 const square = (x: number, y: number): Piece => ({ shape: 'O', rotation: 0, x, y });

@@ -1,4 +1,4 @@
-import { SHAPE_NAMES } from '../game/shapes';
+import { SHAPE_NAMES } from '../../../shared/src/game/shapes';
 import { animationMs } from '../render/animation';
 import { shapeOutline } from './shapeOutline';
 

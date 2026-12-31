@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
-import type { Piece } from '../src/game/shapes';
+import type { Piece } from '../../shared/src/game/shapes';
 import '../src/ui/theme.css';
 import { showGame } from '../src/ui/gameScreen';
 import { matchView } from './helpers/session';

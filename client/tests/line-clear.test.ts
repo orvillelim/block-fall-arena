@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { COLS, ROWS } from '../src/game/constants';
-import { clearLines, emptyGrid, gridFromText, type Grid } from '../src/game/grid';
+import { COLS, ROWS } from '../../shared/src/game/constants';
+import { clearLines, emptyGrid, gridFromText, type Grid } from '../../shared/src/game/grid';
 import { BoardAnimation } from '../src/render/animation';
 import { press, startGame } from './helpers/game';
 

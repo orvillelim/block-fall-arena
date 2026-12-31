@@ -1,6 +1,6 @@
-import { boardToText, gridFromText } from '../../src/game/grid';
+import { boardToText, gridFromText } from '../../../shared/src/game/grid';
 import { Game, type Action } from '../../src/game/main';
-import { SHAPE_NAMES, type ShapeName } from '../../src/game/shapes';
+import { SHAPE_NAMES, type ShapeName } from '../../../shared/src/game/shapes';
 
 /** The given shape first, then the others in a fixed order, over and over. */
 export function shapesFrom(firstShape: ShapeName): (index: number) => ShapeName {

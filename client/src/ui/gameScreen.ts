@@ -1,5 +1,5 @@
-import { boardFromText } from '../game/grid';
-import { shapeCells, type ShapeName } from '../game/shapes';
+import { boardFromText } from '../../../shared/src/game/grid';
+import { shapeCells, type ShapeName } from '../../../shared/src/game/shapes';
 import { listenToKeyboard } from '../input/keyboard';
 import { animationMs, BoardAnimation, prefersReducedMotion } from '../render/animation';
 import { BoardView } from '../render/boardView';

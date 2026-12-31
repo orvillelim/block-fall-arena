@@ -1,6 +1,6 @@
 /** The neon look: piece colours, board colours and lighting. */
 import * as THREE from 'three';
-import type { ShapeName } from '../game/shapes';
+import type { ShapeName } from '../../../shared/src/game/shapes';
 
 export const PIECE_COLORS: Record<ShapeName, string> = {
   I: '#22e9ff',

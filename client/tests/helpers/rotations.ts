@@ -1,4 +1,4 @@
-import type { ShapeName } from '../../src/game/shapes';
+import type { ShapeName } from '../../../shared/src/game/shapes';
 
 /**
  * How each shape should look at 0, 90, 180 and 270 degrees clockwise, written by

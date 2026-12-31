@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { COLS, ROWS } from '../game/constants';
-import { GARBAGE, type BlockName } from '../game/grid';
+import { COLS, ROWS } from '../../../shared/src/game/constants';
+import { GARBAGE, type BlockName } from '../../../shared/src/game/grid';
 import type { BoardState } from '../game/main';
-import { pieceCells, SHAPE_NAMES } from '../game/shapes';
+import { pieceCells, SHAPE_NAMES } from '../../../shared/src/game/shapes';
 import type { BoardAnimation } from './animation';
 import { BLOCK_BRIGHTNESS, BOARD, GARBAGE_COLOR, GLOW_OPACITY, PIECE_COLORS, SHADOW } from './style';
 

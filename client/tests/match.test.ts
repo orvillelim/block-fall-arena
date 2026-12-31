@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS } from '../src/game/constants';
+import { FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS } from '../../shared/src/game/constants';
 import { Game } from '../src/game/main';
-import type { ShapeName } from '../src/game/shapes';
+import type { ShapeName } from '../../shared/src/game/shapes';
 import { press, shapesFrom, startGame } from './helpers/game';
 
 /** Lets the piece fall until it rests, without starting the lock delay. */

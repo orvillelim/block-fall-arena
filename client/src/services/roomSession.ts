@@ -20,10 +20,10 @@ import {
   type PlayerId,
   type Shape,
 } from '../../../shared/src/room-state';
-import { boardFromText, boardToText, emptyGrid, fits } from '../game/grid';
+import { boardFromText, boardToText, emptyGrid, fits } from '../../../shared/src/game/grid';
 import { Game, type GameEvents } from '../game/main';
-import { garbageForLines } from '../game/scoring';
-import type { Piece } from '../game/shapes';
+import { garbageForLines } from '../../../shared/src/game/scoring';
+import type { Piece } from '../../../shared/src/game/shapes';
 import { Connection } from './connection';
 
 /** Shortest time between two messages about the falling piece. */

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { COLS, ROWS } from '../../src/game/constants';
+import { COLS, ROWS } from '../../../shared/src/game/constants';
 import type { BoardState } from '../../src/game/main';
-import { SHAPE_NAMES, type ShapeName } from '../../src/game/shapes';
+import { SHAPE_NAMES, type ShapeName } from '../../../shared/src/game/shapes';
 import type { BoardAnimation } from '../../src/render/animation';
 import { BoardView } from '../../src/render/boardView';
 import { PIECE_COLORS } from '../../src/render/style';

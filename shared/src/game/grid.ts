@@ -1,4 +1,5 @@
 import { COLS, ROWS } from './constants';
+import { garbageForLines } from './scoring';
 import { pieceCells, type Piece, type ShapeName } from './shapes';
 
 /** A square of a garbage row. */
@@ -133,4 +134,28 @@ export function addGarbageRows(grid: Grid, gaps: readonly number[]): { grid: Gri
     grid: [...grid.slice(gaps.length), ...garbage].slice(-ROWS),
     overflowed: pushedOff.some((row) => row.some((cell) => cell !== null)),
   };
+}
+
+export interface Settled {
+  /** The board for the next piece. */
+  grid: Grid;
+  /** What happened to the lines, or null if the piece stuck out above the top. */
+  clear: ReturnType<typeof clearAndDrop> | null;
+  /** Garbage rows that landed. */
+  garbageRows: number;
+  /** Blocks are above the top. */
+  lost: boolean;
+}
+
+/**
+ * Everything that happens when a piece locks. `garbage` has the gap of each waiting row.
+ * Cleared lines cancel waiting rows first, and the rest land.
+ */
+export function settlePiece(before: Grid, piece: Piece, garbage: readonly number[]): Settled {
+  const locked = lockPiece(before, piece);
+  if (pieceCells(piece).some(([, y]) => y < 0)) return { grid: locked, clear: null, garbageRows: 0, lost: true };
+  const clear = clearAndDrop(locked);
+  const garbageRows = Math.max(0, garbage.length - garbageForLines(clear.clearedRows.length));
+  const { grid, overflowed } = addGarbageRows(clear.grid, garbage.slice(0, garbageRows));
+  return { grid, clear, garbageRows, lost: overflowed };
 }

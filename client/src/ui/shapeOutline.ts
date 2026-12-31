@@ -1,4 +1,4 @@
-import { shapeCells, type ShapeName } from '../game/shapes';
+import { shapeCells, type ShapeName } from '../../../shared/src/game/shapes';
 import { PIECE_COLORS } from '../render/style';
 
 /** The outline of a shape, one `em` per square. It takes up no space of its own. */

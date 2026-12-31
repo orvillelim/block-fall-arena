@@ -1,4 +1,4 @@
-import { SHAPE_NAMES } from '../game/shapes';
+import { SHAPE_NAMES } from '../../../shared/src/game/shapes';
 import { PIECE_COLORS } from '../render/style';
 
 const COLORS = SHAPE_NAMES.map((name) => PIECE_COLORS[name]);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ROWS } from '../src/game/constants';
-import { addGarbageRows, boardFromText, boardToText, emptyGrid, gridFromText } from '../src/game/grid';
-import { garbageForLines } from '../src/game/scoring';
+import { ROWS } from '../../shared/src/game/constants';
+import { addGarbageRows, boardFromText, boardToText, emptyGrid, gridFromText } from '../../shared/src/game/grid';
+import { garbageForLines } from '../../shared/src/game/scoring';
 import { BoardAnimation } from '../src/render/animation';
 import { press, startGame } from './helpers/game';
 
