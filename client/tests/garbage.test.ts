@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ROWS } from '../src/game/constants';
-import { addGarbageRows, boardFromText, boardToText, emptyGrid, gridFromText } from '../src/game/grid';
-import { garbageForLines } from '../src/game/scoring';
+import { ROWS } from '../../shared/src/game/constants';
+import { addGarbageRows, boardFromText, boardToText, emptyGrid, gridFromText } from '../../shared/src/game/grid';
+import { garbageForLines } from '../../shared/src/game/scoring';
 import { BoardAnimation } from '../src/render/animation';
 import { press, startGame } from './helpers/game';
-
-/** Random numbers that put the gaps in the given columns. */
-const gapsAt = (...columns: number[]) => () => (columns.shift()! + 0.5) / 10;
 
 /** Drops an upright I into the last column. */
 function dropRight(game: ReturnType<typeof startGame>): void {
@@ -34,9 +31,9 @@ describe('garbage', () => {
   ])('for %i lines is %i rows', (lines, rows) => expect(garbageForLines(lines)).toBe(rows));
 
   it('waits for the current piece to lock, then pushes the board up', () => {
-    const game = startGame('O', ['TTT.......'], gapsAt(3, 7));
-    game.addGarbage(1);
-    game.addGarbage(1);
+    const game = startGame('O', ['TTT.......']);
+    game.addGarbage([3]);
+    game.addGarbage([7]);
     expect(game.waitingGarbage).toBe(2);
     expect(game.board.grid).toEqual(gridFromText(['TTT.......']));
     press(game, 'hardDrop');
@@ -48,13 +45,13 @@ describe('garbage', () => {
   });
 
   it('is reported with the piece that let it in', () => {
-    const game = startGame('O', [], gapsAt(0));
+    const game = startGame('O');
     const settled: unknown[] = [];
     game.on('settled', (event) => settled.push(event));
-    game.addGarbage(1);
+    game.addGarbage([0]);
     press(game, 'hardDrop');
     const grid = gridFromText(['....OO....', '....OO....', '.XXXXXXXXX']);
-    expect(settled).toEqual([{ seq: 1, clearedLines: 0, score: 0, grid }]);
+    expect(settled).toEqual([{ piece: { shape: 'O', rotation: 0, x: 4, y: 18 }, seq: 1, clearedLines: 0, score: 0, grid }]);
   });
 
   it('clears and scores like any other row once its gap is filled', () => {
@@ -69,10 +66,10 @@ describe('garbage', () => {
     ['exactly all of it', 2, 0],
     ['more than there is', 1, 0],
   ])('is cancelled by cleared lines: %s', (_, waiting, left) => {
-    const game = startGame('I', Array(3).fill('JJJJJJJJJ.'), gapsAt(0, 0, 0));
+    const game = startGame('I', Array(3).fill('JJJJJJJJJ.'));
     let cleared = 0;
     game.on('settled', ({ clearedLines }) => (cleared = clearedLines));
-    game.addGarbage(waiting);
+    game.addGarbage(Array(waiting).fill(0));
     dropRight(game);
     // Three lines cancel two rows. The enemy still hears about all three.
     expect(cleared).toBe(3);
@@ -89,16 +86,16 @@ describe('garbage', () => {
     const game = startGame('O', Array(ROWS - 2).fill('T.........'));
     let lost = 0;
     game.on('toppedOut', () => lost++);
-    game.addGarbage(3);
+    game.addGarbage([0, 0, 0]);
     press(game, 'hardDrop');
     expect(lost).toBe(1);
     expect(game.board.piece).toBeNull();
   });
 
   it('moves the line-clear effect up with the board', () => {
-    const game = startGame('I', ['T.........', ...Array(3).fill('JJJJJJJJJ.')], gapsAt(0, 0));
+    const game = startGame('I', ['T.........', ...Array(3).fill('JJJJJJJJJ.')]);
     const animation = new BoardAnimation(game);
-    game.addGarbage(4);
+    game.addGarbage([0, 0, 0, 0]);
     dropRight(game);
     // Two rows were left to land, so everything is two rows higher.
     expect(new Set(animation.clearing!.cells.map(({ y }) => y))).toEqual(new Set([15, 16, 17]));

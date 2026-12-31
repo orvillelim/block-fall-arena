@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { settings } from '../src/config';
-import { FALL_MS } from '../src/game/constants';
+import { FALL_MS } from '../../shared/src/game/constants';
 import { BoardAnimation } from '../src/render/animation';
 import { createBackdrop } from '../src/ui/backdrop';
 import { showGame } from '../src/ui/gameScreen';

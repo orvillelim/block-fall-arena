@@ -1,36 +1,28 @@
 # Anti-cheat notes
 
-**Not implemented.** This is input for a separate planning session.
+The server plays every move itself, instead of believing the results that clients report. The messages and checks are described in [`session-protocol.md`](session-protocol.md#piecelocked).
 
-## What the server trusts today
+## How it works
 
-Clients run their own game and report the results. The server believes:
+- **Clients only say where each piece landed.** The server places the piece on its own board, and works out cleared lines, score, garbage and top-outs.
+- **An illegal move stops the match, with no winner, and is flagged for a person to check.** Nobody is punished automatically, because a bug in our own code would look the same as cheating. See [Checking a flagged match](deploy.md#checking-a-flagged-match).
+- **Taking more than 60 seconds of play over one piece loses the match.** Otherwise a player who is about to lose could just stop sending pieces.
+- **Shapes and garbage gaps come from the server,** and can't be predicted from earlier ones.
 
-- the score (`myScore`)
-- lines cleared by each piece (`currentClearedLines`)
-- the board shown to the enemy (`myBoard`)
-- top-outs (`topped_out`)
-- a player's own connectivity (`connection`)
+Why clients don't send every key press: replaying those means matching the browser's exact timing for falling and locking. The server can't check that timing, and a modified client can make it up.
 
-It does make sure a player can only act for their own seat, that payloads arrive once and in order, and that messages have the right format.
+## What the server still trusts
+
+- **A player's own connectivity** (`connection`). Pauses are limited to 60 seconds in total.
+- **The falling piece** (`falling_piece`). It is only for show, so a false one changes nothing in the match.
 
 ## Known gaps
 
-- **False results:** a modified client can report any score or cleared lines.
-- **False boards:** the server checks a board's format, not whether the player really has it.
-- **Ignored garbage:** nothing proves a player added the garbage they were sent.
-- **Hidden top-outs:** a player who has lost can simply not say so.
-- **Reading ahead:** `nextShapes` holds more shapes than the screen shows.
 - **Bots:** a program can play well using only legal moves.
+- **Reading ahead:** `nextShapes` holds more shapes than the screen shows. Sending fewer would help, but leaves less margin for network delay.
+- **Ignoring falling speed:** a modified client can hold a piece still to think, up to 60 seconds for each piece.
+- **Delaying garbage:** a modified client can put it off for up to 10 seconds of play.
 - **Pausing on purpose:** hiding the tab pauses the match, up to 60 seconds in total.
-
-## Ideas so far
-
-| Idea | Stops | Cost |
-|---|---|---|
-| Check the score against the points for the lines cleared | Made-up scores | Small |
-| Limit lines to what the placed pieces could fill, and limit pieces per second | Impossible lines and speeds | Small |
-| Send fewer shapes ahead | Most reading ahead | Small, but less margin for network delay |
-| Clients send inputs and the server replays the game | Everything above except bots | Large: needs shared, repeatable game rules and a different `SessionPayload` |
+- **Escaping a loss:** a losing player can send an illegal move on purpose, to get "no winner". That does no harm while results aren't kept. Fix it before adding rankings or saved results.
 
 Encrypting payloads doesn't help. The browser needs the key to draw the game, so its user can read it too. `wss://` already protects the traffic from everyone else.

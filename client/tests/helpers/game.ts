@@ -1,6 +1,6 @@
-import { boardToText, gridFromText } from '../../src/game/grid';
+import { boardToText, gridFromText } from '../../../shared/src/game/grid';
 import { Game, type Action } from '../../src/game/main';
-import { SHAPE_NAMES, type ShapeName } from '../../src/game/shapes';
+import { SHAPE_NAMES, type ShapeName } from '../../../shared/src/game/shapes';
 
 /** The given shape first, then the others in a fixed order, over and over. */
 export function shapesFrom(firstShape: ShapeName): (index: number) => ShapeName {
@@ -11,16 +11,11 @@ export function shapesFrom(firstShape: ShapeName): (index: number) => ShapeName 
 }
 
 /** Starts a match on the given bottom rows with a known first piece. */
-export function startGame(
-  firstShape: ShapeName,
-  bottomRows: readonly string[] = [],
-  random?: () => number,
-): Game {
+export function startGame(firstShape: ShapeName, bottomRows: readonly string[] = []): Game {
   const board = boardToText(gridFromText(bottomRows));
   const game = new Game({
     shapeAt: shapesFrom(firstShape),
-    from: { board, score: 0, seq: 0, waitingGarbage: 0 },
-    random,
+    from: { board, score: 0, seq: 0 },
   });
   game.start();
   return game;

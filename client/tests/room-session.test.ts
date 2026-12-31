@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Resume } from '../../shared/src/protocol';
-import type { GameRoomState } from '../../shared/src/room-state';
+import { PROTOCOL_VERSION, type GameRoomState } from '../../shared/src/room-state';
 import { loadToken, PIECE_SEND_MS, RoomSession } from '../src/services/roomSession';
 import { FakeSocket } from './helpers/fakeSocket';
 import { press } from './helpers/game';
@@ -86,7 +86,7 @@ describe('joining', () => {
     const session = openSession();
     expect(session.online).toBe(false);
     const socket = serve({ status: 'waiting', matchId: null });
-    expect(socket.sent).toEqual([{ type: 'join', version: 1, name: 'Ana' }]);
+    expect(socket.sent).toEqual([{ type: 'join', version: PROTOCOL_VERSION, name: 'Ana' }]);
     expect(session.online).toBe(true);
     expect(session.me!.name).toBe('Ana');
     expect(session.enemy!.name).toBe('Ben');
@@ -160,29 +160,29 @@ describe('playing', () => {
     expect(session.isPlaying).toBe(true);
   });
 
-  it('reports every locked piece, with the board and the newest enemy payload', () => {
+  it('reports where every piece locks, and the newest enemy payload', () => {
     const { match } = startPlaying();
     FakeSocket.last.receive(enemyPayload(1));
     press(match!.game, 'hardDrop');
-    expect(FakeSocket.last.sentOf('session_payload')).toEqual([
+    expect(FakeSocket.last.sentOf('piece_locked')).toEqual([
       {
-        type: 'session_payload',
+        type: 'piece_locked',
         matchId: 'm1',
         seq: 1,
         ackSeq: 1,
-        myScore: 0,
-        currentClearedLines: 0,
-        myBoard: '.'.repeat(180) + '....OO........OO....',
+        rotation: 0,
+        x: 4,
+        y: 18,
       },
     ]);
   });
 
   it('takes garbage once for each enemy payload', () => {
     const { match } = startPlaying();
-    const payload = enemyPayload(1, { enemyClearedLines: 3, enemyBoard: 'T'.repeat(200) });
+    const payload = enemyPayload(1, { garbage: [3, 7], enemyBoard: 'T'.repeat(200) });
     FakeSocket.last.receive(payload);
     FakeSocket.last.receive(payload);
-    FakeSocket.last.receive(enemyPayload(2, { matchId: 'old', enemyClearedLines: 4 }));
+    FakeSocket.last.receive(enemyPayload(2, { matchId: 'old', garbage: [0, 0, 0, 0] }));
     expect(match!.game.waitingGarbage).toBe(2);
     expect(match!.enemy).toEqual({ seq: 1, score: 100, board: 'T'.repeat(200) });
   });
@@ -192,15 +192,14 @@ describe('playing', () => {
     press(match!.game, 'hardDrop', 4);
     FakeSocket.last.sent.length = 0;
     FakeSocket.last.receive({ type: 'resend', afterSeq: 2 });
-    expect(FakeSocket.last.sentOf('session_payload').map(({ seq }) => seq)).toEqual([3, 4]);
+    expect(FakeSocket.last.sentOf('piece_locked').map(({ seq }) => seq)).toEqual([3, 4]);
   });
 
-  it('sends topped_out after the last payload, and leaves the result to the server', () => {
+  it('stops after topping out, and leaves the result to the server', () => {
     const session = startPlaying();
     press(session.match!.game, 'hardDrop', 50);
-    const { sent } = FakeSocket.last;
-    const last = FakeSocket.last.sentOf('session_payload').at(-1)!;
-    expect(sent.slice(-2)).toEqual([last, { type: 'topped_out', matchId: 'm1', seq: last.seq }]);
+    expect(session.match!.toppedOut).toBe(true);
+    expect(FakeSocket.last.sentOf('piece_locked').at(-1)!.seq).toBe(session.match!.game.snapshot().seq);
     expect(session.isPlaying).toBe(false);
     expect(session.hasWon).toBeNull();
     // The enemy topped out as well, and the server heard them first.
@@ -211,14 +210,14 @@ describe('playing', () => {
   it('starts from nothing in a rematch', () => {
     const session = startPlaying();
     const first = session.match!;
-    FakeSocket.last.receive(enemyPayload(1, { enemyClearedLines: 4 }));
+    FakeSocket.last.receive(enemyPayload(1, { garbage: [0, 0, 0, 0] }));
     press(first.game, 'hardDrop', 2);
     tell({ status: 'finished', winner: 'player2', reason: 'topped_out' });
     session.ready();
     expect(FakeSocket.last.sentOf('ready')).toHaveLength(1);
     tell({ matchId: 'm2', startsInMs: 3000 });
     expect(session.match).not.toBe(first);
-    expect(session.match!.game.snapshot()).toEqual({ board: '.'.repeat(200), score: 0, seq: 0, waitingGarbage: 0 });
+    expect(session.match!.game.snapshot()).toEqual({ board: '.'.repeat(200), score: 0, seq: 0 });
     FakeSocket.last.receive(enemyPayload(1, { matchId: 'm2' }));
     expect(session.match!.enemy.seq).toBe(1);
   });
@@ -347,18 +346,18 @@ describe('coming back', () => {
     const players = { ...scores, player1: { ...scores.player1, connection: 'disconnected' as const } };
     const socket = serve({ ...PAUSED, players, lastSeq: 7, resume });
     // Without `ackSeq`, the server knows that the game is gone.
-    expect(socket.sent[0]).toEqual({ type: 'join', version: 1, name: 'Ana', token: 'secret' });
-    expect(session.match!.game.snapshot()).toEqual({ board: mine, score: 800, seq: 7, waitingGarbage: 0 });
+    expect(socket.sent[0]).toEqual({ type: 'join', version: PROTOCOL_VERSION, name: 'Ana', token: 'secret' });
+    expect(session.match!.game.snapshot()).toEqual({ board: mine, score: 800, seq: 7 });
     expect(session.match!.enemy).toEqual({ seq: 4, score: 300, board: theirs });
     expect(socket.sentOf('connection')).toHaveLength(1);
 
-    socket.receive(enemyPayload(4, { enemyClearedLines: 4 }));
+    socket.receive(enemyPayload(4, { garbage: [0, 0, 0, 0] }));
     expect(session.match!.game.waitingGarbage).toBe(0);
-    socket.receive(enemyPayload(5, { enemyClearedLines: 4 }));
+    socket.receive(enemyPayload(5, { garbage: [0, 0, 0, 0] }));
     expect(session.match!.game.waitingGarbage).toBe(4);
     session.match!.game.start();
     press(session.match!.game, 'hardDrop');
-    expect(socket.sentOf('session_payload')).toMatchObject([{ seq: 8, ackSeq: 5 }]);
+    expect(socket.sentOf('piece_locked')).toMatchObject([{ seq: 8, ackSeq: 5 }]);
   });
 
   it('shows the finished match again after a reload', () => {

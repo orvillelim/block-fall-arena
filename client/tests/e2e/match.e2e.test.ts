@@ -1,6 +1,6 @@
 import type { Browser } from 'playwright';
 import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
-import { garbageForLines } from '../../src/game/scoring';
+import { garbageForLines } from '../../../shared/src/game/scoring';
 import { Player, startMatch, until } from './player';
 import { openBrowser, Servers, SITE } from './servers';
 
@@ -40,19 +40,19 @@ it('plays a match from the invite to a rematch', async () => {
 
   // Ana stacks until one piece clears several lines.
   let attack = await ana.placePiece();
-  while (attack.currentClearedLines < 2 && attack.seq < 40) attack = await ana.placePiece();
-  expect(attack.currentClearedLines).toBeGreaterThanOrEqual(2);
+  while (attack.clearedLines < 2 && attack.seq < 40) attack = await ana.placePiece();
+  expect(attack.clearedLines).toBeGreaterThanOrEqual(2);
 
   // Ben sees her score and board, and gets the garbage with his next piece.
   const news = await until(() => ben.received.find(({ seq }) => seq === attack.seq) ?? null, 'Ana’s result');
-  expect(news.enemyBoard).toBe(attack.myBoard);
-  await ben.page.locator('.opponent .score').getByText(attack.myScore.toLocaleString('en')).waitFor();
+  expect(news.enemyBoard).toBe(attack.board);
+  await ben.page.locator('.opponent .score').getByText(attack.score.toLocaleString('en')).waitFor();
   await ben.page.locator('.garbage-bar').waitFor();
   await ben.placePiece();
-  const rows = garbageRows(ben.results.at(-1)!.myBoard);
-  expect(rows).toHaveLength(garbageForLines(attack.currentClearedLines));
+  const rows = garbageRows(ben.results.at(-1)!.board);
+  expect(rows).toHaveLength(garbageForLines(attack.clearedLines));
   for (const row of rows) expect(row).toMatch(/^X*\.X*$/);
-  await until(() => ana.received.at(-1)?.enemyBoard === ben.results.at(-1)!.myBoard, 'Ben’s board');
+  await until(() => ana.received.at(-1)?.enemyBoard === ben.results.at(-1)!.board, 'Ben’s board');
 
   // Ben reloads the page. Ana waits, and he goes on where he was.
   const last = ben.results.at(-1)!;
@@ -62,7 +62,7 @@ it('plays a match from the invite to a rematch', async () => {
   const placed = await ben.placePiece();
   expect(placed.seq).toBe(last.seq + 1);
   // The plan starts from the board before the reload, so a match means nothing was lost.
-  expect(placed.myBoard).toBe(ben.plannedBoard);
+  expect(placed.board).toBe(ben.plannedBoard);
   expect(ben.state.matchId).toBe(matchId);
 
   await ben.topOut();
@@ -90,7 +90,7 @@ it('continues the match in a new tab after the old one was closed', async () => 
   await ben.openTab();
   await Promise.all([ana.canPlay(), ben.canPlay()]);
   const next = await ben.placePiece();
-  expect(next).toMatchObject({ matchId, seq: seq + 1, myBoard: ben.plannedBoard });
+  expect(next).toMatchObject({ matchId, seq: seq + 1, board: ben.plannedBoard });
   expect([...ana.problems, ...ben.problems]).toEqual([]);
 }, 60_000);
 
@@ -147,6 +147,26 @@ it('survives a hidden tab and a server that restarts', async () => {
   const after = await ana.placePiece();
   expect(after.seq).toBe(last.seq + 1);
   await until(() => ben.received.at(-1)?.seq === after.seq, 'Ana’s next piece');
-  expect(ben.received.at(-1)!.enemyBoard).toBe(after.myBoard);
+  expect(ben.received.at(-1)!.enemyBoard).toBe(after.board);
   expect([...ana.problems, ...ben.problems]).toEqual([]);
 }, 120_000);
+
+it('stops the match when a changed page sends an impossible move', async () => {
+  const { ana, ben } = await startMatch(browser);
+  await Promise.all([ana.placePiece(), ben.placePiece()]);
+  // From now on, Ben's pieces lock in the air.
+  await ben.page.evaluate(() => {
+    const send = WebSocket.prototype.send;
+    WebSocket.prototype.send = function (data) {
+      const message = String(data).startsWith('{') ? JSON.parse(String(data)) : null;
+      send.call(this, message?.type === 'piece_locked' ? JSON.stringify({ ...message, y: 5 }) : data);
+    };
+  });
+  await ben.placePiece();
+  for (const player of [ana, ben]) {
+    await player.sees('Match stopped');
+    await player.sees('The match was stopped because a move didn’t follow the rules.');
+  }
+  expect(ana.received).toHaveLength(1);
+  expect([...ana.problems, ...ben.problems]).toEqual([]);
+}, 60_000);

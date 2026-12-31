@@ -1,4 +1,4 @@
-import { BoardSchema, IncomingPayloadSchema } from '../../shared/src/protocol';
+import { BoardSchema, SessionPayloadSchema } from '../../shared/src/protocol';
 import { GameRoomStateSchema, z } from '../../shared/src/room-state';
 
 const perPlayer = <T extends z.ZodType>(schema: T) => z.strictObject({ player1: schema, player2: schema });
@@ -6,12 +6,20 @@ const time = z.number();
 
 const PrivateMatchSchema = z.strictObject({
   startsAt: time,
-  /** Whoever knows this can work out every future shape. */
-  shapeRandom: z.strictObject({ state: z.number().int() }),
-  /** From the last payload accepted from each player. Enough to give them their game back. */
-  latest: perPlayer(z.strictObject({ seq: z.number().int(), ackSeq: z.number().int(), board: BoardSchema })),
-  /** Payloads for each player that they haven't confirmed yet. */
-  undelivered: perPlayer(z.array(IncomingPayloadSchema)),
+  /** Time in play before that, without pauses and countdowns. */
+  playedMs: z.number(),
+  /** Each player's game after their last piece. Enough to check the next one, and to give them their game back. */
+  latest: perPlayer(
+    z.strictObject({
+      seq: z.number().int(),
+      ackSeq: z.number().int(),
+      board: BoardSchema,
+      /** When that piece locked, in time played. */
+      lockedAt: z.number(),
+    }),
+  ),
+  /** Payloads for each player that they haven't confirmed yet. Their garbage isn't on `latest.board`. `sentAt` is in time played. */
+  undelivered: perPlayer(z.array(z.strictObject({ sentAt: z.number(), payload: SessionPayloadSchema }))),
   pauseUsedMs: perPlayer(z.number()),
 });
 export type PrivateMatch = z.infer<typeof PrivateMatchSchema>;

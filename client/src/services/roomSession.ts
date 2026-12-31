@@ -4,13 +4,13 @@
  */
 import {
   CLOSE,
-  PAYLOADS_KEPT,
+  PIECES_KEPT,
   type ErrorCode,
   type FallingPiece,
-  type IncomingPayload,
-  type OutgoingPayload,
+  type PieceLocked,
   type Resume,
   type ServerMessage,
+  type SessionPayload,
 } from '../../../shared/src/protocol';
 import {
   otherPlayer,
@@ -20,10 +20,9 @@ import {
   type PlayerId,
   type Shape,
 } from '../../../shared/src/room-state';
-import { boardFromText, boardToText, emptyGrid, fits } from '../game/grid';
-import { Game, type GameEvents } from '../game/main';
-import { garbageForLines } from '../game/scoring';
-import type { Piece } from '../game/shapes';
+import { boardFromText, boardToText, emptyGrid, fits } from '../../../shared/src/game/grid';
+import { Game } from '../game/main';
+import type { Piece } from '../../../shared/src/game/shapes';
 import { Connection } from './connection';
 
 /** Shortest time between two messages about the falling piece. */
@@ -45,9 +44,9 @@ export interface Match {
   enemy: { seq: number; score: number; board: string };
   /** The enemy's falling piece, where it was last seen. */
   enemyPiece: Piece | null;
-  /** The newest payloads sent, in case the server asks for them again. */
-  sent: OutgoingPayload[];
-  /** The player has lost here. The server decides who lost first. */
+  /** The newest pieces sent, in case the server asks for them again. */
+  sent: PieceLocked[];
+  /** The player has lost here. The server finds out by itself, and decides who lost first. */
   toppedOut: boolean;
 }
 
@@ -180,7 +179,7 @@ export class RoomSession {
       case 'falling_piece':
         return this.receivePiece(message);
       case 'resend':
-        return this.sendPayloadsAfter(message.afterSeq);
+        return this.sendPiecesAfter(message.afterSeq);
       case 'error':
         this.refusedBecause = message.code;
         // After a deploy, a running match stays on the old server for a while. It closes
@@ -208,7 +207,7 @@ export class RoomSession {
       }
       this.match = state.matchId ? this.createMatch(state.matchId, joined) : null;
     }
-    if (joined) this.sendPayloadsAfter(joined.lastSeq);
+    if (joined) this.sendPiecesAfter(joined.lastSeq);
     this.online = true;
     this.reportConnection();
     this.options.onChange();
@@ -226,8 +225,8 @@ export class RoomSession {
       matchId,
       game: new Game({
         shapeAt: (index) => shapeAt(this.state!, index),
-        // No garbage waits: it lands with each piece, and the server sends any later payloads again.
-        from: { board: myBoard, score: this.me?.score ?? 0, seq: joined?.lastSeq ?? 0, waitingGarbage: 0 },
+        // The server sends any garbage that isn't on this board again.
+        from: { board: myBoard, score: this.me?.score ?? 0, seq: joined?.lastSeq ?? 0 },
       }),
       enemy: { seq: enemySeq, score: this.enemy?.score ?? 0, board: enemyBoard },
       enemyPiece: null,
@@ -236,11 +235,8 @@ export class RoomSession {
     };
     match.game.on('spawned', () => this.sendPieceSoon());
     match.game.on('moved', () => this.sendPieceSoon());
-    match.game.on('settled', (result) => this.sendPayload(match, result));
-    match.game.on('toppedOut', () => {
-      match.toppedOut = true;
-      this.sendToppedOut(match);
-    });
+    match.game.on('settled', ({ piece, seq }) => this.sendLocked(match, piece, seq));
+    match.game.on('toppedOut', () => (match.toppedOut = true));
     return match;
   }
 
@@ -267,39 +263,27 @@ export class RoomSession {
     this.options.onChange();
   }
 
-  private sendPayload(match: Match, { seq, clearedLines, score, grid }: GameEvents['settled']): void {
-    const payload: OutgoingPayload = {
-      type: 'session_payload',
-      matchId: match.matchId,
-      seq,
-      ackSeq: match.enemy.seq,
-      myScore: score,
-      currentClearedLines: clearedLines,
-      myBoard: boardToText(grid),
-    };
-    match.sent = [...match.sent, payload].slice(-PAYLOADS_KEPT);
-    this.connection.send(payload);
+  private sendLocked(match: Match, { rotation, x, y }: Piece, seq: number): void {
+    const { matchId, enemy } = match;
+    const locked: PieceLocked = { type: 'piece_locked', matchId, seq, ackSeq: enemy.seq, rotation, x, y };
+    match.sent = [...match.sent, locked].slice(-PIECES_KEPT);
+    this.connection.send(locked);
   }
 
-  private receivePayload({ matchId, seq, enemyScore, enemyClearedLines, enemyBoard }: IncomingPayload): void {
+  private receivePayload({ matchId, seq, enemyScore, enemyBoard, garbage }: SessionPayload): void {
     const { match } = this;
     // The server sends payloads again when it isn't sure they arrived.
     if (!match || matchId !== match.matchId || seq <= match.enemy.seq) return;
     match.enemy = { seq, score: enemyScore, board: enemyBoard };
     match.enemyPiece = null;
-    match.game.addGarbage(garbageForLines(enemyClearedLines));
+    match.game.addGarbage(garbage);
   }
 
   /** Sends everything the server is missing. */
-  private sendPayloadsAfter(seq: number): void {
+  private sendPiecesAfter(seq: number): void {
     const { match } = this;
     if (!match) return;
-    for (const payload of match.sent) if (payload.seq > seq) this.connection.send(payload);
-    if (match.toppedOut) this.sendToppedOut(match);
-  }
-
-  private sendToppedOut({ matchId, game }: Match): void {
-    this.connection.send({ type: 'topped_out', matchId, seq: game.snapshot().seq });
+    for (const piece of match.sent) if (piece.seq > seq) this.connection.send(piece);
   }
 
   /** The old seat is gone, and its match with it. This is a new one. */

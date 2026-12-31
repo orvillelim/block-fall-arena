@@ -1,6 +1,8 @@
 /** A player in a real browser, who plays with the keyboard. */
 import type { Browser, Page } from 'playwright';
-import type { FallingPiece, IncomingPayload, OutgoingPayload } from '../../../shared/src/protocol';
+import { boardFromText, boardToText, settlePiece } from '../../../shared/src/game/grid';
+import { pointsForLines } from '../../../shared/src/game/scoring';
+import type { FallingPiece, PieceLocked, SessionPayload } from '../../../shared/src/protocol';
 import type { GameRoomState } from '../../../shared/src/room-state';
 import type { Action } from '../../src/game/main';
 import { planPiece } from './plan';
@@ -14,11 +16,22 @@ const KEYS: Partial<Record<Action, string>> = {
   hardDrop: 'Space',
 };
 
+/** What a locked piece led to, worked out here from the messages alone. The server has to agree. */
+export interface Result {
+  matchId: string;
+  seq: number;
+  /** The enemy's pieces whose garbage is on the board. */
+  ackSeq: number;
+  clearedLines: number;
+  score: number;
+  board: string;
+}
+
 export class Player {
   /** Everything that went over the player's connection, read from the browser. */
   state!: GameRoomState;
-  sent: OutgoingPayload[] = [];
-  received: IncomingPayload[] = [];
+  private allResults: Result[] = [];
+  received: SessionPayload[] = [];
   /** Where the enemy's falling piece was, each time that arrived. */
   enemyPieces: FallingPiece[] = [];
   /** Times the match started or resumed, and how many of those the test has waited for. */
@@ -48,13 +61,35 @@ export class Player {
         }
         if (message.type === 'error') this.problems.push(message.code);
         if (message.type === 'falling_piece' && !own) this.enemyPieces.push(message);
-        if (message.type !== 'session_payload') return;
-        if (own) this.sent.push(message);
-        else this.received.push(message);
+        if (message.type === 'piece_locked') this.replay(message);
+        if (message.type === 'session_payload') this.receive(message);
       };
       socket.on('framesent', ({ payload }) => read(payload, true));
       socket.on('framereceived', ({ payload }) => read(payload, false));
     });
+  }
+
+  /** The server sends payloads again when it isn't sure they arrived. */
+  private receive(payload: SessionPayload): void {
+    if (!this.received.some(({ matchId, seq }) => matchId === payload.matchId && seq === payload.seq)) {
+      this.received.push(payload);
+    }
+  }
+
+  private replay({ matchId, seq, ackSeq, rotation, x, y }: PieceLocked): void {
+    const last = this.results.at(-1);
+    // Sent again after a reconnect.
+    if (last && seq <= last.seq) return;
+    const { startIndex, queue } = this.state.nextShapes;
+    const landedSeq = last?.ackSeq ?? 0;
+    const garbage = this.received.flatMap((payload) =>
+      payload.matchId === matchId && payload.seq > landedSeq && payload.seq <= ackSeq ? payload.garbage : [],
+    );
+    const shape = queue[seq - 1 - startIndex];
+    const { grid, clear } = settlePiece(boardFromText(last?.board ?? EMPTY_BOARD), { shape, rotation, x, y }, garbage);
+    const clearedLines = clear?.clearedRows.length ?? 0;
+    const score = (last?.score ?? 0) + pointsForLines(clearedLines);
+    this.allResults.push({ matchId, seq, ackSeq, clearedLines, score, board: boardToText(grid) });
   }
 
   static async open(browser: Browser, url: string): Promise<Player> {
@@ -94,19 +129,19 @@ export class Player {
     await this.page.waitForFunction(() => document.querySelector('.countdown')?.textContent === '');
   }
 
-  /** The player's payloads in the current match. */
-  get results(): OutgoingPayload[] {
-    return this.sent.filter(({ matchId }) => matchId === this.state.matchId);
+  /** The player's own pieces in the current match. */
+  get results(): Result[] {
+    return this.allResults.filter(({ matchId }) => matchId === this.state.matchId);
   }
 
-  /** Locks one piece where it helps most, and returns what was sent to the enemy. */
-  async placePiece(): Promise<OutgoingPayload> {
+  /** Locks one piece where it helps most, and returns what it led to. */
+  async placePiece(): Promise<Result> {
     const last = this.results.at(-1);
     const seq = last?.seq ?? 0;
     // The test plays faster than the server can add shapes, and keys do nothing until the page has one.
     await until(() => shapesLeft(this.state, seq) > 7, 'more shapes');
     const { startIndex, queue } = this.state.nextShapes;
-    const { actions, board } = planPiece(last?.myBoard ?? EMPTY_BOARD, queue[seq - startIndex]);
+    const { actions, board } = planPiece(last?.board ?? EMPTY_BOARD, queue[seq - startIndex]);
     this.plannedBoard = board;
     for (const action of actions) await this.page.keyboard.press(KEYS[action]!);
     return until(() => this.results.find((result) => result.seq === seq + 1) ?? null, `piece ${seq + 1} to lock`);

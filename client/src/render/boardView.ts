@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { COLS, ROWS } from '../game/constants';
+import { COLS, ROWS } from '../../../shared/src/game/constants';
 import type { BoardState } from '../game/main';
 import type { BoardAnimation } from './animation';
 import { BlockMeshes } from './blockMeshes';

@@ -1,8 +1,8 @@
 /** Picks good moves, so that a test player clears two or more lines at once and sends garbage. */
-import { COLS, ROWS } from '../../src/game/constants';
-import { boardToText, type Grid } from '../../src/game/grid';
+import { COLS, ROWS } from '../../../shared/src/game/constants';
+import { boardToText, type Grid } from '../../../shared/src/game/grid';
 import { Game, type Action } from '../../src/game/main';
-import type { ShapeName } from '../../src/game/shapes';
+import type { ShapeName } from '../../../shared/src/game/shapes';
 
 export interface Plan {
   actions: Action[];
@@ -30,7 +30,7 @@ export function planPiece(board: string, shape: ShapeName): Plan {
 }
 
 function tryOut(board: string, shape: ShapeName, actions: Action[]): Plan {
-  const game = new Game({ shapeAt: () => shape, from: { board, score: 0, seq: 0, waitingGarbage: 0 } });
+  const game = new Game({ shapeAt: () => shape, from: { board, score: 0, seq: 0 } });
   const plan: Plan = { actions, board, score: -Infinity };
   game.on('settled', ({ clearedLines, grid }) => {
     plan.score = rate(clearedLines, grid);

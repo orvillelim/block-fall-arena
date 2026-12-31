@@ -7,9 +7,16 @@ it.each<[Partial<GameRoomState>, string, string]>([
   [{ winner: 'player1', reason: 'topped_out' }, 'won', 'Ben’s blocks reached the top.'],
   [{ winner: 'player1', reason: 'left' }, 'won', 'Ben left the match.'],
   [{ winner: 'player1', reason: 'disconnected' }, 'won', 'Ben was away for too long.'],
+  [{ winner: 'player1', reason: 'too_slow' }, 'won', 'Ben took too long to place a piece.'],
+  [{ winner: 'player2', reason: 'too_slow' }, 'lost', 'You took too long to place a piece.'],
   [{ winner: 'player2', reason: 'topped_out' }, 'lost', 'Your blocks reached the top.'],
   [{ winner: 'player2', reason: 'disconnected' }, 'lost', 'You were away for too long.'],
   [{ status: 'failed', reason: 'both_disconnected' }, 'stopped', 'Both players lost their connection.'],
+  [
+    { status: 'failed', reason: 'illegal_move' },
+    'stopped',
+    'The match was stopped because a move didn’t follow the rules.',
+  ],
   [{ status: 'failed', reason: 'internal_error' }, 'stopped', 'Something went wrong on the server.'],
 ])('explains the result %o', (state, result, reason) => {
   expect(matchResult(matchView({ status: 'finished', ...state }))).toEqual({ result, reason });

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
-import { COLS, ROWS } from '../src/game/constants';
-import { emptyGrid, lockPiece } from '../src/game/grid';
-import { SHAPE_NAMES, spawnPiece, type Rotation } from '../src/game/shapes';
+import { COLS, ROWS } from '../../shared/src/game/constants';
+import { emptyGrid, lockPiece } from '../../shared/src/game/grid';
+import { SHAPE_NAMES, spawnPiece, type Rotation } from '../../shared/src/game/shapes';
 import { PIECE_COLORS } from '../src/render/style';
 import { mountBoard, type MountedBoard } from './helpers/board';
 import { press, startGame } from './helpers/game';

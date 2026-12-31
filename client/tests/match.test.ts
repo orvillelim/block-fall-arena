@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS } from '../src/game/constants';
+import { FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS } from '../../shared/src/game/constants';
 import { Game } from '../src/game/main';
-import type { ShapeName } from '../src/game/shapes';
+import type { ShapeName } from '../../shared/src/game/shapes';
 import { press, shapesFrom, startGame } from './helpers/game';
 
 /** Lets the piece fall until it rests, without starting the lock delay. */
@@ -94,7 +94,6 @@ describe('snapshot', () => {
   it('continues the match with the same piece from the top', () => {
     const game = startGame('T', ['JJJ....JJJ']);
     press(game, 'hardDrop', 3);
-    game.addGarbage(2);
     game.update(FALL_MS);
 
     const from = JSON.parse(JSON.stringify(game.snapshot()));
@@ -103,7 +102,6 @@ describe('snapshot', () => {
     restored.start();
     expect(restored.board.grid).toEqual(game.board.grid);
     expect(restored.score).toBe(game.score);
-    expect(restored.waitingGarbage).toBe(2);
     expect(restored.board.piece).toMatchObject({ shape: game.board.piece!.shape, y: 0 });
     expect(restored.snapshot()).toEqual(from);
   });

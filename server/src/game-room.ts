@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import * as limits from './limits';
 import { RoomStore, type PrivateMatch, type RoomRecord } from './room-store';
-import { missedPayloads, routePayload } from './session-router';
+import { missedPayloads, playPiece, waitingGarbage, type IllegalMove } from './session-router';
 import { topUpShapes } from './shape-queue';
 import {
   ClientMessageSchema,
@@ -13,7 +13,7 @@ import {
   type ErrorCode,
   type FallingPiece,
   type Join,
-  type OutgoingPayload,
+  type PieceLocked,
   type ServerMessage,
 } from '../../shared/src/protocol';
 import {
@@ -158,12 +158,10 @@ export class GameRoom extends DurableObject<Env> {
         return this.ready(playerId);
       case 'connection':
         return this.setConnection(playerId, message.status);
-      case 'session_payload':
-        return this.sessionPayload(ws, playerId, message);
+      case 'piece_locked':
+        return this.pieceLocked(ws, playerId, message);
       case 'falling_piece':
         return this.fallingPiece(playerId, message);
-      case 'topped_out':
-        return this.toppedOut(ws, playerId, message);
       case 'leave':
         return this.leave(ws, playerId);
     }
@@ -312,7 +310,9 @@ export class GameRoom extends DurableObject<Env> {
     const { state, missingSince } = this.record!;
     state.players[playerId]!.connection = 'disconnected';
     missingSince[playerId] ??= since;
-    if (state.status === 'playing') this.setStatus('connection_error');
+    if (state.status !== 'playing') return;
+    this.record!.match!.playedMs = this.playedMs();
+    this.setStatus('connection_error');
   }
 
   /** The last sign of life from a player: a ping, a message, or joining. */
@@ -345,11 +345,10 @@ export class GameRoom extends DurableObject<Env> {
     if (!PLAYER_IDS.every((id) => state.players[id]?.ready && state.players[id].connection === 'connected')) return;
 
     if (state.status !== 'ready') this.setStatus('ready');
-    const [seed] = crypto.getRandomValues(new Int32Array(1));
     record.match = {
       startsAt: 0,
-      shapeRandom: { state: seed },
-      latest: both(() => ({ seq: 0, ackSeq: 0, board: EMPTY_BOARD })),
+      playedMs: 0,
+      latest: both(() => ({ seq: 0, ackSeq: 0, board: EMPTY_BOARD, lockedAt: 0 })),
       undelivered: both(() => []),
       pauseUsedMs: both(() => 0),
     };
@@ -365,23 +364,68 @@ export class GameRoom extends DurableObject<Env> {
     this.setStatus('playing');
   }
 
-  private sessionPayload(ws: WebSocket, playerId: PlayerId, message: OutgoingPayload): void {
+  private pieceLocked(ws: WebSocket, playerId: PlayerId, message: PieceLocked): void {
     const { state, match } = this.record!;
     if (!this.isCurrentMatch(message.matchId)) return;
-    const routed = routePayload(match!, playerId, message);
-    if (routed.result === 'gap') this.askForResend(ws, playerId);
-    if (routed.result !== 'accepted') return;
+    const player = state.players[playerId]!;
+    const { startIndex, queue } = state.nextShapes;
+    const played = playPiece(
+      match!,
+      playerId,
+      message,
+      { score: player.score, shapeAt: (index) => queue[index - startIndex] },
+      this.playedMs(),
+    );
+    if (played.result === 'missing_pieces') this.askForResend(ws, playerId);
+    if (played.result === 'illegal') this.stopForReview(playerId, message, played.check);
+    if (played.result !== 'accepted') return;
 
-    state.players[playerId]!.score = message.myScore;
-    for (const enemy of this.socketsOf(otherPlayer(playerId))) this.send(enemy, routed.payload);
-
+    const { payload, lost } = played;
+    player.score = payload.enemyScore;
     this.hasUnsaved = true;
-    if (this.topUpShapes(match!)) {
+    // Saved before anyone sees it, so a restart can't pick other gaps.
+    if (payload.garbage.length > 0) this.save();
+    for (const enemy of this.socketsOf(otherPlayer(playerId))) this.send(enemy, payload);
+
+    if (lost) this.finish(otherPlayer(playerId), 'topped_out');
+    if (lost || this.topUpShapes(match!)) {
       this.commit();
     } else {
       if (this.now() >= this.savedAt + limits.SAVE_EVERY_MS) this.save();
       this.scheduleAlarm();
     }
+  }
+
+  /**
+   * Stops the match without a winner. It can be cheating or a bug in the game, so a
+   * person has to decide. Search the logs for `illegal_move`; see docs/deploy.md.
+   */
+  private stopForReview(playerId: PlayerId, { seq, ackSeq, rotation, x, y }: PieceLocked, check: IllegalMove): void {
+    const { state, match } = this.record!;
+    const { startIndex, queue } = state.nextShapes;
+    console.error({
+      event: 'illegal_move',
+      check,
+      roomId: state.roomId,
+      matchId: state.matchId,
+      playerId,
+      seq,
+      shape: queue[seq - 1 - startIndex],
+      rotation,
+      x,
+      y,
+      ackSeq,
+      playedMs: this.playedMs(),
+      garbage: waitingGarbage(match!, playerId, ackSeq),
+      undelivered: match!.undelivered[playerId].map(({ sentAt, payload }) => ({
+        seq: payload.seq,
+        garbage: payload.garbage,
+        sentAt,
+      })),
+      boardBefore: match!.latest[playerId].board.match(/.{10}/g),
+    });
+    this.fail('illegal_move');
+    this.commit();
   }
 
   /** Only for show, so it changes nothing in the room and is never saved. */
@@ -391,14 +435,10 @@ export class GameRoom extends DurableObject<Env> {
     for (const enemy of this.socketsOf(otherPlayer(playerId))) this.send(enemy, message);
   }
 
-  private toppedOut(ws: WebSocket, playerId: PlayerId, { matchId, seq }: { matchId: string; seq: number }): void {
-    if (!this.isCurrentMatch(matchId)) return;
-    const lastSeq = this.record!.match!.latest[playerId].seq;
-    // The enemy must receive every cleared line before the match ends.
-    if (seq > lastSeq) this.askForResend(ws, playerId);
-    if (seq !== lastSeq) return;
-    this.finish(otherPlayer(playerId), 'topped_out');
-    this.commit();
+  /** Time in play since the match started, without pauses and countdowns. */
+  private playedMs(): number {
+    const { state, match } = this.record!;
+    return match!.playedMs + (state.status === 'playing' ? Math.max(0, this.now() - match!.startsAt) : 0);
   }
 
   private isCurrentMatch(matchId: string): boolean {
@@ -406,7 +446,7 @@ export class GameRoom extends DurableObject<Env> {
   }
 
   /**
-   * Asks once for each gap. Payloads already on their way also arrive out of order,
+   * Asks once for each gap. Pieces already on their way also arrive out of order,
    * and answering a request for each of them would put the client over its message limit.
    */
   private askForResend(ws: WebSocket, playerId: PlayerId): void {
@@ -418,9 +458,9 @@ export class GameRoom extends DurableObject<Env> {
     this.send(ws, { type: 'resend', afterSeq });
   }
 
-  private topUpShapes({ latest, shapeRandom }: PrivateMatch): boolean {
+  private topUpShapes({ latest }: PrivateMatch): boolean {
     const { player1, player2 } = latest;
-    return topUpShapes(this.record!.state.nextShapes, shapeRandom, {
+    return topUpShapes(this.record!.state.nextShapes, {
       leading: Math.max(player1.seq, player2.seq),
       trailing: Math.min(player1.seq, player2.seq),
     });
@@ -446,7 +486,7 @@ export class GameRoom extends DurableObject<Env> {
   /** Applies every deadline that has passed. Safe to repeat. Returns true if there is something to commit. */
   private applyDeadlines(): boolean {
     const record = this.record!;
-    const { state, missingSince } = record;
+    const { state, missingSince, match } = record;
     const now = this.now();
 
     if (this.inMatch()) {
@@ -463,7 +503,11 @@ export class GameRoom extends DurableObject<Env> {
         this.markMissing(id, this.lastSeen(id));
         this.closeSockets(id, CLOSE.silent, 'no pings received');
       }
-      return silent.length > 0;
+      if (silent.length > 0) return true;
+      const [slowest] = [...PLAYER_IDS].sort((a, b) => match!.latest[a].lockedAt - match!.latest[b].lockedAt);
+      if (state.status !== 'playing' || this.playedMs() < match!.latest[slowest].lockedAt + limits.PIECE_LIMIT_MS) return false;
+      this.finish(otherPlayer(slowest), 'too_slow');
+      return true;
     }
 
     if (now >= expiresAt(record)) {
@@ -477,7 +521,7 @@ export class GameRoom extends DurableObject<Env> {
 
   private nextDeadline(): number {
     const record = this.record!;
-    const { state, missingSince } = record;
+    const { state, missingSince, match } = record;
     if (!this.inMatch()) {
       return Math.min(
         expiresAt(record),
@@ -487,8 +531,10 @@ export class GameRoom extends DurableObject<Env> {
     const pings = PLAYER_IDS.filter((id) => missingSince[id] === null).map(
       (id) => this.lastSeen(id) + limits.PING_TIMEOUT_MS,
     );
+    const slowest = Math.min(...PLAYER_IDS.map((id) => match!.latest[id].lockedAt));
     return Math.min(
       ...pings,
+      state.status === 'playing' ? match!.startsAt - match!.playedMs + slowest + limits.PIECE_LIMIT_MS : Infinity,
       state.status === 'connection_error' ? reconnectDeadline(record) : Infinity,
       this.hasUnsaved ? this.savedAt + limits.SAVE_EVERY_MS : Infinity,
     );
@@ -606,10 +652,18 @@ export class GameRoom extends DurableObject<Env> {
     const lost = PLAYER_IDS.filter(
       (id) => state.players[id] && missingSince[id] === null && this.socketsOf(id).length === 0,
     );
+    if (this.inMatch()) {
+      // Nobody could play while the server was gone, for an unknown time.
+      const { latest, undelivered } = this.record.match!;
+      for (const id of PLAYER_IDS) {
+        latest[id].lockedAt = this.playedMs();
+        for (const item of undelivered[id]) item.sentAt = this.playedMs();
+      }
+    }
     for (const id of lost) this.markMissing(id, now);
     if (this.inMatch()) {
       state.revision += RESTORE_REVISION_JUMP;
-      // The save can be a few seconds old, so newer payloads may be missing.
+      // The save can be a few seconds old, so newer pieces may be missing.
       for (const id of PLAYER_IDS) for (const ws of this.socketsOf(id)) this.askForResend(ws, id);
     }
     if (this.inMatch() || lost.length > 0) this.commit();
