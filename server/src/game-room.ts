@@ -376,7 +376,7 @@ export class GameRoom extends DurableObject<Env> {
       { score: player.score, shapeAt: (index) => queue[index - startIndex] },
       this.playedMs(),
     );
-    if (played.result === 'gap') this.askForResend(ws, playerId);
+    if (played.result === 'missing_pieces') this.askForResend(ws, playerId);
     if (played.result === 'illegal') this.stopForReview(playerId, message, played.check);
     if (played.result !== 'accepted') return;
 

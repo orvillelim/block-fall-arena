@@ -13,7 +13,7 @@ import { otherPlayer, type PlayerId, type Shape } from '../../shared/src/room-st
 export type IllegalMove = IllegalLanding | 'too_fast' | 'garbage_ignored';
 
 export type Played =
-  | { result: 'repeat' | 'gap' }
+  | { result: 'repeat' | 'missing_pieces' }
   | { result: 'illegal'; check: IllegalMove }
   /** `lost` means that the player's blocks reached the top. */
   | { result: 'accepted'; payload: SessionPayload; lost: boolean };
@@ -28,7 +28,7 @@ export function playPiece(
 ): Played {
   const latest = match.latest[sender];
   if (seq <= latest.seq) return { result: 'repeat' };
-  if (seq > latest.seq + 1) return { result: 'gap' };
+  if (seq > latest.seq + 1) return { result: 'missing_pieces' };
 
   if (seq > limits.PIECE_BURST + (playedMs / 1000) * limits.PIECES_PER_SECOND) {
     return { result: 'illegal', check: 'too_fast' };
