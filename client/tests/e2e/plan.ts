@@ -30,7 +30,7 @@ export function planPiece(board: string, shape: ShapeName): Plan {
 }
 
 function tryOut(board: string, shape: ShapeName, actions: Action[]): Plan {
-  const game = new Game({ shapeAt: () => shape, from: { board, score: 0, seq: 0, waitingGarbage: 0 } });
+  const game = new Game({ shapeAt: () => shape, from: { board, score: 0, seq: 0 } });
   const plan: Plan = { actions, board, score: -Infinity };
   game.on('settled', ({ clearedLines, grid }) => {
     plan.score = rate(clearedLines, grid);

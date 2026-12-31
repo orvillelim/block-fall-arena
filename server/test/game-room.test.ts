@@ -1,9 +1,16 @@
 import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { PROTOCOL_VERSION } from '../../shared/src/room-state';
 import { advance, createRoom, EMPTY_BOARD, roomStub, startMatch, TestClient } from './helpers';
 
 const MINUTE = 60_000;
 const alarm = (roomId: string) => runDurableObjectAlarm(roomStub(roomId));
+
+/** Four rows that an upright I in the last column clears, for 800 points and four rows of garbage. */
+const FOUR_LINES = Array<string>(4).fill('JJJJJJJJJ.');
+const UPRIGHT = { rotation: 1, x: 7 } as const;
+/** An O in the middle clears one line. Then there is no room for a T, and the match is lost with 100 points. */
+const LOSING = { rows: ['JJJJ..JJJJ', ...Array<string>(18).fill('....TT....')], shapes: 'OT', move: { x: 4 } };
 
 describe('joining', () => {
   it('seats two players and refuses a third', async () => {
@@ -19,14 +26,14 @@ describe('joining', () => {
     await one.state('ready');
 
     const three = await TestClient.open(roomId);
-    three.send({ type: 'join', version: 1, name: 'Third' });
+    three.send({ type: 'join', version: PROTOCOL_VERSION, name: 'Third' });
     expect((await three.next('error')).code).toBe('room_full');
     expect(await three.closed()).toBe(4003);
   });
 
   it('takes a new player after a match, once a seat is empty', async () => {
-    const { roomId, one, two, matchId } = await startMatch();
-    one.send({ type: 'topped_out', matchId, seq: 0 });
+    const { roomId, one, two, matchId } = await startMatch({ one: LOSING.rows, shapes: LOSING.shapes });
+    one.lock(matchId, 1, LOSING.move);
     await two.state('finished');
     one.close();
     await two.state('finished', ({ players }) => players.player1!.connection === 'disconnected');
@@ -103,10 +110,9 @@ describe('coming back after pressing ready', () => {
   });
 
   it('starts a rematch from nothing', async () => {
-    const { roomId, one, two, matchId } = await startMatch();
-    two.lock(matchId, 1, { score: 100, board: `${'.'.repeat(199)}T` });
-    two.send({ type: 'topped_out', matchId, seq: 1 });
-    await one.state('finished');
+    const { roomId, one, two, matchId } = await startMatch({ two: LOSING.rows, shapes: LOSING.shapes });
+    two.lock(matchId, 1, LOSING.move);
+    expect((await one.state('finished')).players.player2!.score).toBe(100);
     two.send({ type: 'ready' });
     await one.state('finished', ({ players }) => players.player2!.ready);
     two.close();
@@ -148,7 +154,7 @@ it('gives no seat to a connection that closed while its token was being hashed',
   const seats = await runInDurableObject(roomStub(roomId), async (room, ctx) => {
     room.fetch(new Request('https://game.test/ws'));
     const [ws] = ctx.getWebSockets();
-    const joining = room.webSocketMessage(ws, JSON.stringify({ type: 'join', version: 1, name: 'Gone' }));
+    const joining = room.webSocketMessage(ws, JSON.stringify({ type: 'join', version: PROTOCOL_VERSION, name: 'Gone' }));
     ws.close(1000);
     room.webSocketClose(ws);
     await joining;
@@ -170,16 +176,16 @@ describe('a match', () => {
   });
 
   it('routes a payload to the other player only', async () => {
-    const { one, two, matchId } = await startMatch();
-    const board = '.'.repeat(180) + 'XXXX.XXXXXTTT.......';
-    one.lock(matchId, 1, { score: 300, lines: 2, board });
+    const { one, two, matchId } = await startMatch({ one: ['TT........', ...FOUR_LINES], shapes: 'I' });
+    one.lock(matchId, 1, UPRIGHT);
+    const gap = expect.toSatisfy((column: number) => column >= 0 && column <= 9);
     expect(await two.next('session_payload')).toEqual({
       type: 'session_payload',
       matchId,
       seq: 1,
-      enemyScore: 300,
-      enemyClearedLines: 2,
-      enemyBoard: board,
+      enemyScore: 800,
+      enemyBoard: `${'.'.repeat(190)}TT........`,
+      garbage: [gap, gap, gap, gap],
     });
     await one.settle();
     expect(one.received.some(({ type }) => type === 'session_payload')).toBe(false);
@@ -204,13 +210,13 @@ describe('a match', () => {
 
   it('ignores repeats and old matches, and asks for missing payloads', async () => {
     const { one, two, matchId } = await startMatch();
-    one.lock(matchId, 1, { score: 100, lines: 1 });
-    one.lock(matchId, 1, { score: 900, lines: 4 });
-    one.lock('old-match', 2, { score: 900, lines: 4 });
-    one.lock(matchId, 3, { score: 100 });
+    one.lock(matchId, 1);
+    one.send({ ...one.move(1), y: 0 });
+    one.send({ ...one.move(2), y: 0, matchId: 'old-match' });
+    one.lock(matchId, 3);
     expect((await one.next('resend')).afterSeq).toBe(1);
-    one.lock(matchId, 2, { score: 100 });
-    one.lock(matchId, 3, { score: 100 });
+    one.lock(matchId, 2);
+    one.lock(matchId, 3);
     await two.next('session_payload', ({ seq }) => seq === 3);
     const seqs = two.received.flatMap((message) => (message.type === 'session_payload' ? [message.seq] : []));
     expect(seqs).toEqual([1, 2, 3]);
@@ -225,26 +231,37 @@ describe('a match', () => {
     expect(later.matchId).toBe(matchId);
   });
 
-  it('ends on a top-out, once every payload has arrived', async () => {
-    const { one, two, matchId } = await startMatch();
-    one.lock(matchId, 1, { score: 100, lines: 1 });
-    one.send({ type: 'topped_out', matchId, seq: 2 });
-    expect((await one.next('resend')).afterSeq).toBe(1);
-    one.lock(matchId, 2, { score: 100 });
-    one.send({ type: 'topped_out', matchId, seq: 2 });
-    // The first to top out loses, even if the other does too.
-    await one.settle();
-    two.send({ type: 'topped_out', matchId, seq: 0 });
-    await two.settle();
+  it.each([
+    ['there is no room for the next shape', LOSING.rows, LOSING.shapes, LOSING.move, 100],
+    ['a piece sticks out above the top', Array<string>(17).fill('.....T....'), 'I', { rotation: 1, x: 3 }, 0],
+  ] as const)('ends when %s, without the client saying so', async (_, rows, shapes, move, score) => {
+    const { one, two, matchId } = await startMatch({ one: rows, shapes });
+    one.lock(matchId, 1, move);
     const state = await two.state('finished');
     expect(state).toMatchObject({ winner: 'player2', reason: 'topped_out', matchId });
-    expect(state.players.player1!.score).toBe(100);
+    expect(state.players.player1!.score).toBe(score);
+    // The winner sees the last piece, and playing on changes nothing.
+    expect(two.received.findLast(({ type }) => type === 'session_payload')).toMatchObject({ enemyBoard: one.board });
+    two.lock(matchId, 1);
+    await two.settle();
+    expect(one.received.some(({ type }) => type === 'session_payload')).toBe(false);
+  });
+
+  it('ends when garbage pushes blocks off the top', async () => {
+    const { one, two, matchId } = await startMatch({
+      one: FOUR_LINES,
+      two: Array<string>(17).fill('T.........'),
+      shapes: 'I',
+    });
+    one.lock(matchId, 1, UPRIGHT);
+    await two.next('session_payload');
+    two.lock(matchId, 1, { ...UPRIGHT, ackSeq: 1 });
+    expect(await one.state('finished')).toMatchObject({ winner: 'player1', reason: 'topped_out' });
   });
 
   it('can be played again', async () => {
-    const { one, two, matchId } = await startMatch();
-    one.lock(matchId, 1, { score: 100, lines: 1 });
-    one.send({ type: 'topped_out', matchId, seq: 1 });
+    const { one, two, matchId } = await startMatch({ one: LOSING.rows, shapes: LOSING.shapes });
+    one.lock(matchId, 1, LOSING.move);
     await two.state('finished');
     one.send({ type: 'ready' });
     two.send({ type: 'ready' });
@@ -273,27 +290,31 @@ describe('a match', () => {
 
 describe('two matches at once', () => {
   it('keeps payloads, scores, pauses and results in their own room', async () => {
-    const [a, b] = await Promise.all([startMatch(), startMatch()]);
+    const [a, b] = await Promise.all([
+      startMatch({ one: ['JJJJJJJJJ.'], shapes: 'I' }),
+      startMatch({ one: FOUR_LINES, two: FOUR_LINES.slice(2), shapes: 'I' }),
+    ]);
     expect(a.roomId).not.toBe(b.roomId);
     expect(a.matchId).not.toBe(b.matchId);
 
     // The same seq in both rooms, with different results.
-    a.one.lock(a.matchId, 1, { score: 100, lines: 1 });
-    b.one.lock(b.matchId, 1, { score: 800, lines: 4 });
+    a.one.lock(a.matchId, 1, UPRIGHT);
+    b.one.lock(b.matchId, 1, UPRIGHT);
     expect(await a.two.next('session_payload')).toMatchObject({ matchId: a.matchId, enemyScore: 100 });
     expect(await b.two.next('session_payload')).toMatchObject({ matchId: b.matchId, enemyScore: 800 });
 
     // One match pauses and ends while the other goes on.
     a.two.close();
     await a.one.state('connection_error');
-    b.two.lock(b.matchId, 1, { ackSeq: 1, score: 300, lines: 2 });
+    b.two.lock(b.matchId, 1, { ...UPRIGHT, ackSeq: 1 });
     expect(await b.one.next('session_payload')).toMatchObject({ matchId: b.matchId, enemyScore: 300 });
-    a.one.send({ type: 'topped_out', matchId: a.matchId, seq: 1 });
+    await advance(a.roomId, 61_000);
+    await alarm(a.roomId);
     expect((await a.one.state('finished')).players.player1!.score).toBe(100);
 
     // A token from one room is worth nothing in the other.
     const intruder = await TestClient.open(b.roomId);
-    intruder.send({ type: 'join', version: 1, name: 'Two', token: a.two.token });
+    intruder.send({ type: 'join', version: PROTOCOL_VERSION, name: 'Two', token: a.two.token });
     expect((await intruder.next('error')).code).toBe('room_full');
 
     await Promise.all([b.one.settle(), b.two.settle()]);
@@ -309,21 +330,20 @@ describe('two matches at once', () => {
 
 describe('disconnecting', () => {
   it('pauses, delivers what was missed, and resumes only when the player says so', async () => {
-    const { roomId, one, two, matchId } = await startMatch();
+    const { roomId, one, two, matchId } = await startMatch({ one: FOUR_LINES, shapes: 'I' });
     two.close();
     const paused = await one.state('connection_error');
     expect(paused.players.player2!.connection).toBe('disconnected');
     expect(paused.reconnectWithinMs).toBeGreaterThan(59_000);
-    const board = '.'.repeat(199) + 'T';
-    one.lock(matchId, 1, { score: 800, lines: 4, board });
+    one.lock(matchId, 1, UPRIGHT);
     await one.settle();
 
     const back = await TestClient.join(roomId, { name: 'Two', token: two.token, ackSeq: 0 });
     expect(back.joined).toMatchObject({ playerId: 'player2', lastSeq: 0 });
     expect(await back.next('session_payload')).toMatchObject({
       seq: 1,
-      enemyClearedLines: 4,
-      enemyBoard: board,
+      enemyScore: 800,
+      garbage: { length: 4 },
     });
     expect(back.received.some((m) => m.type === 'game_room_state' && m.status === 'playing')).toBe(false);
 
@@ -335,8 +355,8 @@ describe('disconnecting', () => {
 
   it('does not deliver again what was confirmed', async () => {
     const { roomId, one, two, matchId } = await startMatch();
-    one.lock(matchId, 1, { score: 100, lines: 1 });
-    one.lock(matchId, 2, { score: 200, lines: 1 });
+    one.lock(matchId, 1);
+    one.lock(matchId, 2);
     await two.next('session_payload', ({ seq }) => seq === 2);
     two.lock(matchId, 1, { ackSeq: 1 });
     await one.next('session_payload');
@@ -346,13 +366,17 @@ describe('disconnecting', () => {
   });
 
   it('sends the game back to a player who lost it, and the garbage that wasn’t on their board yet', async () => {
-    const { roomId, one, two, matchId } = await startMatch();
-    const [mine, enemy, newest] = ['I', 'S', 'Z'].map((block) => '.'.repeat(199) + block);
-    one.lock(matchId, 1, { score: 100, lines: 1, board: enemy });
+    const { roomId, one, two, matchId } = await startMatch({
+      one: FOUR_LINES,
+      two: ['TTTT..TTTT', 'TTTT..TTTT', 'T...TT....'],
+      shapes: 'OI',
+    });
+    one.lock(matchId, 1, { x: 0 });
     await two.next('session_payload');
-    two.lock(matchId, 1, { ackSeq: 1, score: 800, lines: 4, board: mine });
+    two.lock(matchId, 1, { x: 4, ackSeq: 1 });
     await one.next('session_payload');
-    one.lock(matchId, 2, { score: 400, lines: 3, board: newest });
+    const mine = two.board;
+    one.lock(matchId, 2, UPRIGHT);
     await two.next('session_payload');
     // This one never arrived in full: piece 2 is missing. It must not confirm anything.
     two.lock(matchId, 3, { ackSeq: 2 });
@@ -362,9 +386,9 @@ describe('disconnecting', () => {
 
     const back = await TestClient.join(roomId, { token: two.token });
     expect(back.joined.lastSeq).toBe(1);
-    expect(back.joined.resume).toEqual({ myBoard: mine, enemyBoard: newest, enemySeq: 1 });
-    expect((await back.state('connection_error')).players.player2!.score).toBe(800);
-    expect(await back.next('session_payload')).toMatchObject({ seq: 2, enemyClearedLines: 3 });
+    expect(back.joined.resume).toEqual({ myBoard: mine, enemyBoard: one.board, enemySeq: 1 });
+    expect((await back.state('connection_error')).players.player2!.score).toBe(300);
+    expect(await back.next('session_payload')).toMatchObject({ seq: 2, garbage: { length: 4 } });
     // A client that still has its game says so, and keeps it.
     expect((await TestClient.join(roomId, { token: two.token, ackSeq: 2 })).joined.resume).toBeUndefined();
   });
@@ -425,23 +449,123 @@ describe('disconnecting', () => {
   });
 });
 
+describe('illegal moves', () => {
+  /** A covered hole in the last column, three rows high. */
+  const HOLE = ['.......TTT', ...Array<string>(3).fill('TTTTTTTTT.')];
+
+  it.each([
+    ['overlaps', { rotation: 0, x: 3, y: 18 }],
+    ['floating', { rotation: 0, x: 0, y: 5 }],
+    ['unreachable', { rotation: 1, x: 7, y: 16 }],
+  ] as const)('stop the match for a person to check: %s', async (check, position) => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const rows = check === 'unreachable' ? ['.......TTT', ...Array<string>(4).fill('TTTTTTTTT.')] : HOLE;
+    const { roomId, one, two, matchId } = await startMatch({ one: rows, shapes: 'I' });
+    const boardBefore = one.board.match(/.{10}/g);
+    const move = { type: 'piece_locked', matchId, seq: 1, ackSeq: 0, ...position };
+    one.send(move);
+    for (const client of [one, two]) {
+      expect(await client.state('failed')).toMatchObject({ winner: null, reason: 'illegal_move' });
+    }
+    expect(two.received.some(({ type }) => type === 'session_payload')).toBe(false);
+    const { type, ...details } = move;
+    expect(log.mock.calls).toEqual([
+      [expect.objectContaining({ event: 'illegal_move', check, roomId, playerId: 'player1', shape: 'I', boardBefore, ...details })],
+    ]);
+    const logged = JSON.stringify(log.mock.calls);
+    for (const secret of ['One', one.token]) expect(logged).not.toContain(secret);
+    log.mockRestore();
+
+    // It can be a bug, so nobody is locked out.
+    for (const client of [one, two]) client.send({ type: 'ready' });
+    await one.state('playing');
+  });
+
+  it('include placing pieces faster than anyone can', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { roomId, one, two, matchId } = await startMatch();
+    // As if 30 pieces had been placed already.
+    await runInDurableObject(roomStub(roomId), (room) => {
+      const { record } = room as unknown as { record: { match: { latest: { player1: { seq: number } } } } };
+      record.match.latest.player1.seq = 30;
+      Object.assign(room, { record });
+    });
+    one.send({ type: 'piece_locked', matchId, seq: 31, ackSeq: 0, rotation: 0, x: 0, y: 18 });
+    expect((await two.state('failed')).reason).toBe('illegal_move');
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ check: 'too_fast' }));
+    log.mockRestore();
+  });
+
+  it('include leaving out garbage, but not in pieces that were already on their way', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { roomId, one, two, matchId } = await startMatch({ one: FOUR_LINES, shapes: 'I' });
+    one.lock(matchId, 1, UPRIGHT);
+    await two.next('session_payload');
+    await advance(roomId, 3000 + 9000);
+    two.lock(matchId, 1, { ackSeq: 0 });
+    expect((await one.next('session_payload')).seq).toBe(1);
+    await advance(roomId, 2000);
+    two.lock(matchId, 2, { ackSeq: 0 });
+    expect((await one.state('failed')).reason).toBe('illegal_move');
+    expect(log).toHaveBeenCalledWith(expect.objectContaining({ check: 'garbage_ignored', playerId: 'player2' }));
+    log.mockRestore();
+  });
+});
+
+describe('taking too long over a piece', () => {
+  /** Lets time pass while both players stay connected. */
+  async function wait({ roomId, one, two }: Awaited<ReturnType<typeof startMatch>>, ms: number) {
+    await advance(roomId, ms);
+    await Promise.all([one.settle(), two.settle()]);
+    await alarm(roomId);
+  }
+
+  it('loses the match after 60 seconds, not counting the countdown', async () => {
+    const match = await startMatch();
+    const { one, two, matchId } = match;
+    await wait(match, 3000 + 30_000);
+    one.lock(matchId, 1);
+    await two.next('session_payload');
+    await wait(match, 29_000);
+    expect(one.received.some((m) => m.type === 'game_room_state' && m.status === 'finished')).toBe(false);
+    await wait(match, 2000);
+    expect(await one.state('finished')).toMatchObject({ winner: 'player1', reason: 'too_slow' });
+  });
+
+  it('is not forgotten by pausing, and the pause doesn’t count', async () => {
+    const match = await startMatch();
+    const { one, two, matchId } = match;
+    await wait(match, 3000 + 40_000);
+    one.lock(matchId, 1);
+    two.send({ type: 'connection', status: 'disconnected' });
+    await one.state('connection_error');
+    await wait(match, 30_000);
+    two.send({ type: 'connection', status: 'connected' });
+    await one.state('playing');
+    await wait(match, 3000 + 19_000);
+    expect(one.received.some((m) => m.type === 'game_room_state' && m.status === 'finished')).toBe(false);
+    await wait(match, 2000);
+    expect(await one.state('finished')).toMatchObject({ winner: 'player1', reason: 'too_slow' });
+  });
+});
+
 describe('restarts', () => {
   it('continues after hibernation, recovering payloads that were not saved', async () => {
     const { roomId, one, two, matchId } = await startMatch();
-    one.lock(matchId, 1, { score: 100, lines: 1 });
+    one.lock(matchId, 1);
     const before = await two.next('session_payload');
     const revision = one.received.findLast((m) => m.type === 'game_room_state')!.revision;
     await evictDurableObject(roomStub(roomId));
     // Any event wakes the room. It then asks for what it lost.
     two.send({ type: 'unknown' });
     expect((await one.next('resend')).afterSeq).toBe(0);
-    one.lock(matchId, 1, { score: 100, lines: 1 });
-    one.lock(matchId, 2, { score: 200, lines: 1 });
-    expect((await two.next('session_payload', ({ seq }) => seq > before.seq)).enemyScore).toBe(200);
+    one.lock(matchId, 1);
+    one.lock(matchId, 2);
+    expect((await two.next('session_payload', ({ seq }) => seq > before.seq)).enemyBoard).toBe(one.board);
     expect((await one.state('playing')).revision).toBeGreaterThan(revision);
   });
 
-  it.each([1, 5, 10, 20])('recovers lost payloads while %i more are on their way', async (onTheirWay) => {
+  it.each([1, 5, 10, 15])('recovers lost payloads while %i more are on their way', async (onTheirWay) => {
     const { roomId, one, two, matchId } = await startMatch();
     const lost = 10;
     for (let seq = 1; seq <= lost; seq++) one.lock(matchId, seq);
@@ -450,7 +574,7 @@ describe('restarts', () => {
     await runInDurableObject(roomStub(roomId), (_, ctx) => {
       const { data } = ctx.storage.sql.exec<{ data: string }>('SELECT data FROM room').one();
       const record = JSON.parse(data);
-      record.match.latest.player1.seq = 0;
+      Object.assign(record.match.latest.player1, { seq: 0, board: EMPTY_BOARD });
       record.match.undelivered.player2 = [];
       ctx.storage.sql.exec('UPDATE room SET data = ?', JSON.stringify(record));
     });
@@ -468,6 +592,17 @@ describe('restarts', () => {
     await two.next('session_payload', ({ seq }) => seq === last);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect({ closeCode: one.closeCode, asked }).toEqual({ closeCode: null, asked: 1 });
+  });
+
+  it('keeps the same garbage, on the server and for both players', async () => {
+    const { roomId, one, two, matchId } = await startMatch({ one: FOUR_LINES, shapes: 'I' });
+    one.lock(matchId, 1, UPRIGHT);
+    await two.next('session_payload');
+    // Without anything else to save, as in a crash right after it was sent.
+    await evictDurableObject(roomStub(roomId));
+    two.lock(matchId, 1, { ackSeq: 1 });
+    expect((await one.next('session_payload')).enemyBoard).toBe(two.board);
+    expect(two.board).toContain('X');
   });
 
   it('pauses when a restart drops the connections', async () => {
@@ -489,7 +624,7 @@ describe('restarts', () => {
     one.send({ type: 'ready' });
     expect(await one.state('failed')).toMatchObject({ reason: 'restore_failed', winner: null });
     const late = await TestClient.open(roomId);
-    late.send({ type: 'join', version: 1, name: 'Late' });
+    late.send({ type: 'join', version: PROTOCOL_VERSION, name: 'Late' });
     expect((await late.next('error')).code).toBe('room_unavailable');
   });
 });
@@ -509,7 +644,7 @@ describe('failures', () => {
   });
 
   it('tells players even if saving is broken', async () => {
-    const { roomId, one, two, matchId } = await startMatch();
+    const { roomId, one, two, matchId } = await startMatch({ one: LOSING.rows, shapes: LOSING.shapes });
     await runInDurableObject(roomStub(roomId), (room) => {
       Object.assign(room, {
         save: () => {
@@ -517,7 +652,7 @@ describe('failures', () => {
         },
       });
     });
-    one.send({ type: 'topped_out', matchId, seq: 0 });
+    one.lock(matchId, 1, LOSING.move);
     // The result was already decided, so it stands.
     expect((await two.state('finished')).winner).toBe('player2');
     expect(await two.closed()).toBe(1011);

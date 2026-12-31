@@ -28,6 +28,11 @@ function shuffledSet(random: { state: number }): Shape[] {
   return set;
 }
 
+/** A whole number from 0 up to `limit` (not included), which nobody can predict. */
+export function randomBelow(limit: number): number {
+  return crypto.getRandomValues(new Uint32Array(1))[0] % limit;
+}
+
 /**
  * A whole number from 0 up to `limit` (not included), using the mulberry32
  * generator. Unlike Math.random, its position can be saved with the room.

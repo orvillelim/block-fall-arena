@@ -1,5 +1,5 @@
-import type { IncomingPayload } from '../../../shared/src/protocol';
-import type { GameRoomState, Player, Shape } from '../../../shared/src/room-state';
+import type { SessionPayload } from '../../../shared/src/protocol';
+import { PROTOCOL_VERSION, type GameRoomState, type Player, type Shape } from '../../../shared/src/room-state';
 import { Game } from '../../src/game/main';
 import type { Match } from '../../src/services/roomSession';
 import type { MatchView } from '../../src/ui/matchText';
@@ -19,7 +19,7 @@ const SHAPES: Shape[] = Array.from({ length: 60 }, (_, index) => shapesFrom('O')
 export function roomState(more: Partial<GameRoomState> = {}): GameRoomState {
   return {
     type: 'game_room_state',
-    version: 1,
+    version: PROTOCOL_VERSION,
     revision: 1,
     roomId: 'ABCDEF',
     matchId: 'm1',
@@ -34,13 +34,13 @@ export function roomState(more: Partial<GameRoomState> = {}): GameRoomState {
   };
 }
 
-export const enemyPayload = (seq: number, more: Partial<IncomingPayload> = {}): IncomingPayload => ({
+export const enemyPayload = (seq: number, more: Partial<SessionPayload> = {}): SessionPayload => ({
   type: 'session_payload',
   matchId: 'm1',
   seq,
   enemyScore: seq * 100,
-  enemyClearedLines: 0,
   enemyBoard: '.'.repeat(200),
+  garbage: [],
   ...more,
 });
 

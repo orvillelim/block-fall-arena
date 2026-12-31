@@ -1,5 +1,6 @@
 /** Messages between the client and the Worker, sent as JSON text. See docs/session-protocol.md. */
 import { z } from 'zod';
+import { COLS } from './game/constants';
 import { ConnectionSchema, GameRoomStateSchema, PlayerIdSchema } from './room-state';
 
 /** Sent as plain text. The server answers PONG without waking the room. */
@@ -7,8 +8,8 @@ export const PING = 'ping';
 export const PONG = 'pong';
 export const PING_INTERVAL_MS = 2000;
 
-/** Payloads a client keeps, so it can send them again. */
-export const PAYLOADS_KEPT = 50;
+/** Locked pieces a client keeps, so it can send them again. */
+export const PIECES_KEPT = 50;
 export const MAX_MESSAGE_LENGTH = 4096;
 export const MAX_NAME_LENGTH = 16;
 
@@ -29,7 +30,12 @@ const count = z.number().int().nonnegative();
 /** Pieces a player has locked in this match: 1, 2, 3 and so on. */
 const seq = z.number().int().positive();
 const matchId = z.string().max(64);
-const clearedLines = z.number().int().min(0).max(4);
+/** Where a piece is. `x` and `y` are the top left of the shape's box, which can be partly outside the board. */
+const position = {
+  rotation: z.literal([0, 1, 2, 3]),
+  x: z.number().int().min(-2).max(9),
+  y: z.number().int().min(-4).max(19),
+};
 
 /**
  * A board as text: 20 rows of 10 squares, from the top. A letter is a block of
@@ -37,29 +43,28 @@ const clearedLines = z.number().int().min(0).max(4);
  */
 export const BoardSchema = z.string().regex(/^[.IOTSZJLX]{200}$/);
 
-/** What a client sends each time one of its pieces locks. */
-export const OutgoingPayloadSchema = z.strictObject({
-  type: z.literal('session_payload'),
+/** What a client sends each time one of its pieces locks. The server works out everything that follows from it. */
+export const PieceLockedSchema = z.strictObject({
+  type: z.literal('piece_locked'),
   matchId,
   seq,
-  /** `seq` of the newest payload received from the enemy, or 0. */
+  /** `seq` of the newest payload received from the enemy, or 0. Its garbage has landed with this piece. */
   ackSeq: count,
-  myScore: count,
-  currentClearedLines: clearedLines,
-  myBoard: BoardSchema,
+  ...position,
 });
-export type OutgoingPayload = z.infer<typeof OutgoingPayloadSchema>;
+export type PieceLocked = z.infer<typeof PieceLockedSchema>;
 
-/** The same payload, as the other player receives it. */
-export const IncomingPayloadSchema = z.strictObject({
+/** What a locked piece led to, for the other player. */
+export const SessionPayloadSchema = z.strictObject({
   type: z.literal('session_payload'),
   matchId,
   seq,
   enemyScore: count,
-  enemyClearedLines: clearedLines,
   enemyBoard: BoardSchema,
+  /** Garbage rows for the player who receives this: the column of the gap in each. */
+  garbage: z.array(z.number().int().min(0).max(COLS - 1)).max(4),
 });
-export type IncomingPayload = z.infer<typeof IncomingPayloadSchema>;
+export type SessionPayload = z.infer<typeof SessionPayloadSchema>;
 
 /**
  * Where a player's falling piece is now. Passed on unchanged, only so the other player
@@ -70,10 +75,7 @@ export const FallingPieceSchema = z.strictObject({
   matchId,
   /** Pieces the player has locked so far. */
   seq: count,
-  rotation: z.literal([0, 1, 2, 3]),
-  /** Top left of the shape's box, which can be partly outside the board. */
-  x: z.number().int().min(-2).max(9),
-  y: z.number().int().min(-4).max(19),
+  ...position,
 });
 export type FallingPiece = z.infer<typeof FallingPieceSchema>;
 
@@ -95,10 +97,8 @@ export const ClientMessageSchema = z.discriminatedUnion('type', [
   JoinSchema,
   z.strictObject({ type: z.literal('ready') }),
   z.strictObject({ type: z.literal('connection'), status: ConnectionSchema }),
-  OutgoingPayloadSchema,
+  PieceLockedSchema,
   FallingPieceSchema,
-  /** `seq` is the last piece locked, or 0. */
-  z.strictObject({ type: z.literal('topped_out'), matchId, seq: count }),
   z.strictObject({ type: z.literal('leave') }),
 ]);
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -115,13 +115,13 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 
 export const ServerMessageSchema = z.discriminatedUnion('type', [
   GameRoomStateSchema,
-  IncomingPayloadSchema,
+  SessionPayloadSchema,
   FallingPieceSchema,
   z.strictObject({
     type: z.literal('joined'),
     playerId: PlayerIdSchema,
     token: z.string(),
-    /** Your last payload the server has. Send any later ones again. */
+    /** Your last piece the server has. Send any later ones again. */
     lastSeq: count,
     /** The match as the server knows it, for a client that has lost its game. The scores are in the room's state. */
     resume: z.strictObject({ myBoard: BoardSchema, enemyBoard: BoardSchema, enemySeq: count }).optional(),

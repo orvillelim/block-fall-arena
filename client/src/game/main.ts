@@ -2,7 +2,7 @@
  * Entry point for the game. Everything outside this folder starts a match, sends
  * actions and reads state through `Game`, and only `Game` changes that state.
  */
-import { COLS, FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS, SOFT_FALL_MS } from '../../../shared/src/game/constants';
+import { FALL_MS, LOCK_DELAY_MS, MAX_LOCK_RESETS, SOFT_FALL_MS } from '../../../shared/src/game/constants';
 import {
   boardFromText,
   boardToText,
@@ -46,7 +46,7 @@ export interface GameEvents {
   /** Garbage rows have pushed the board up. */
   garbageAdded: { rows: number };
   /** The board after each locked piece, with lines cleared and garbage added. Even the losing piece. */
-  settled: { seq: number; clearedLines: number; score: number; grid: Grid };
+  settled: { piece: Piece; seq: number; clearedLines: number; score: number; grid: Grid };
   /** The player has lost. */
   toppedOut: { seq: number };
 }
@@ -58,7 +58,6 @@ export interface GameSnapshot {
   board: string;
   score: number;
   seq: number;
-  waitingGarbage: number;
 }
 
 export interface GameOptions {
@@ -66,13 +65,10 @@ export interface GameOptions {
   shapeAt: (index: number) => ShapeName | null;
   /** Continues an earlier match. */
   from?: GameSnapshot;
-  /** Picks the gap in each garbage row. */
-  random?: () => number;
 }
 
 export class Game {
   private readonly shapeAt: GameOptions['shapeAt'];
-  private readonly random: () => number;
   private readonly listeners = new Map<keyof GameEvents, Set<Listener<never>>>();
   private grid: Grid;
   private piece: Piece | null = null;
@@ -80,7 +76,8 @@ export class Game {
   private currentScore: number;
   /** Pieces locked so far, which is also the position of the current shape. */
   private seq: number;
-  private garbageWaiting: number;
+  /** The gap of each garbage row that waits to land. */
+  private garbage: readonly number[] = [];
   private started = false;
   private lost = false;
 
@@ -90,13 +87,11 @@ export class Game {
   private lockResets = 0;
   private lowestRow = 0;
 
-  constructor({ shapeAt, from, random = Math.random }: GameOptions) {
+  constructor({ shapeAt, from }: GameOptions) {
     this.shapeAt = shapeAt;
-    this.random = random;
     this.grid = from ? boardFromText(from.board) : emptyGrid();
     this.currentScore = from?.score ?? 0;
     this.seq = from?.seq ?? 0;
-    this.garbageWaiting = from?.waitingGarbage ?? 0;
   }
 
   get board(): BoardState {
@@ -113,7 +108,7 @@ export class Game {
   }
 
   get waitingGarbage(): number {
-    return this.garbageWaiting;
+    return this.garbage.length;
   }
 
   get isLost(): boolean {
@@ -125,7 +120,6 @@ export class Game {
       board: boardToText(this.grid),
       score: this.currentScore,
       seq: this.seq,
-      waitingGarbage: this.garbageWaiting,
     };
   }
 
@@ -192,8 +186,8 @@ export class Game {
   }
 
   /** Garbage waits until the current piece locks, so the board never moves under it. */
-  addGarbage(rows: number): void {
-    if (rows > 0) this.setWaitingGarbage(this.garbageWaiting + rows);
+  addGarbage(gaps: readonly number[]): void {
+    this.setGarbage([...this.garbage, ...gaps]);
   }
 
   private turn(turn: Turn): void {
@@ -238,8 +232,7 @@ export class Game {
     const piece = this.piece!;
     this.piece = null;
     this.shadow = null;
-    const gaps = Array.from({ length: this.garbageWaiting }, () => Math.floor(this.random() * COLS));
-    const { grid, clear, garbageRows, lost } = settlePiece(this.grid, piece, gaps);
+    const { grid, clear, garbageRows, lost } = settlePiece(this.grid, piece, this.garbage);
     const rows = clear?.clearedRows ?? [];
     this.grid = grid;
     this.seq++;
@@ -249,17 +242,17 @@ export class Game {
       this.emit('linesCleared', { rows, blocks: clear.clearedBlocks, fell: clear.fell });
       this.emit('scoreChanged', { score: this.currentScore });
     }
-    this.setWaitingGarbage(0);
+    this.setGarbage([]);
     if (garbageRows > 0) this.emit('garbageAdded', { rows: garbageRows });
-    this.emit('settled', { seq: this.seq, clearedLines: rows.length, score: this.currentScore, grid });
+    this.emit('settled', { piece, seq: this.seq, clearedLines: rows.length, score: this.currentScore, grid });
     if (lost) this.topOut();
     else this.spawn();
   }
 
-  private setWaitingGarbage(waiting: number): void {
-    if (waiting === this.garbageWaiting) return;
-    this.garbageWaiting = waiting;
-    this.emit('garbageChanged', { waiting });
+  private setGarbage(gaps: readonly number[]): void {
+    if (gaps.length === this.garbage.length) return;
+    this.garbage = gaps;
+    this.emit('garbageChanged', { waiting: gaps.length });
   }
 
   private spawn(): void {

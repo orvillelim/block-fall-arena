@@ -9,7 +9,7 @@ export { z };
 z.config({ jitless: true });
 
 /** Raised when a change would break older clients. */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const PlayerIdSchema = z.enum(['player1', 'player2']);
 export type PlayerId = z.infer<typeof PlayerIdSchema>;
@@ -47,10 +47,12 @@ export const ReasonSchema = z.enum([
   'topped_out',
   'left',
   'disconnected',
+  'too_slow',
   // failed
   'internal_error',
   'restore_failed',
   'both_disconnected',
+  'illegal_move',
   // closed
   'expired',
   'abandoned',

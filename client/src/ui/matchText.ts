@@ -25,18 +25,21 @@ export function pauseText({ state, me, enemy, match, online, reconnectBy }: Matc
 export function matchResult({ state, enemy, hasWon }: MatchView): { result: Result; reason: string } {
   const name = enemy?.name ?? NO_NAME;
   if (hasWon === null) {
-    const reason =
-      state?.reason === 'both_disconnected'
-        ? 'Both players lost their connection.'
-        : 'Something went wrong on the server.';
-    return { result: 'stopped', reason };
+    if (state?.reason === 'both_disconnected') return { result: 'stopped', reason: 'Both players lost their connection.' };
+    // Doesn't say who, because it can also be a bug in the game.
+    if (state?.reason === 'illegal_move') {
+      return { result: 'stopped', reason: 'The match was stopped because a move didn’t follow the rules.' };
+    }
+    return { result: 'stopped', reason: 'Something went wrong on the server.' };
   }
   if (hasWon) {
     if (state?.reason === 'left') return { result: 'won', reason: `${name} left the match.` };
     if (state?.reason === 'disconnected') return { result: 'won', reason: `${name} was away for too long.` };
+    if (state?.reason === 'too_slow') return { result: 'won', reason: `${name} took too long to place a piece.` };
     return { result: 'won', reason: `${name}’s blocks reached the top.` };
   }
   if (state?.reason === 'disconnected') return { result: 'lost', reason: 'You were away for too long.' };
+  if (state?.reason === 'too_slow') return { result: 'lost', reason: 'You took too long to place a piece.' };
   return { result: 'lost', reason: 'Your blocks reached the top.' };
 }
 
