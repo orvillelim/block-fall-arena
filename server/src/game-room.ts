@@ -345,11 +345,9 @@ export class GameRoom extends DurableObject<Env> {
     if (!PLAYER_IDS.every((id) => state.players[id]?.ready && state.players[id].connection === 'connected')) return;
 
     if (state.status !== 'ready') this.setStatus('ready');
-    const [seed] = crypto.getRandomValues(new Int32Array(1));
     record.match = {
       startsAt: 0,
       playedMs: 0,
-      shapeRandom: { state: seed },
       latest: both(() => ({ seq: 0, ackSeq: 0, board: EMPTY_BOARD, lockedAt: 0 })),
       undelivered: both(() => []),
       pauseUsedMs: both(() => 0),
@@ -460,9 +458,9 @@ export class GameRoom extends DurableObject<Env> {
     this.send(ws, { type: 'resend', afterSeq });
   }
 
-  private topUpShapes({ latest, shapeRandom }: PrivateMatch): boolean {
+  private topUpShapes({ latest }: PrivateMatch): boolean {
     const { player1, player2 } = latest;
-    return topUpShapes(this.record!.state.nextShapes, shapeRandom, {
+    return topUpShapes(this.record!.state.nextShapes, {
       leading: Math.max(player1.seq, player2.seq),
       trailing: Math.min(player1.seq, player2.seq),
     });

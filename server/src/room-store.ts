@@ -8,8 +8,6 @@ const PrivateMatchSchema = z.strictObject({
   startsAt: time,
   /** Time in play before that, without pauses and countdowns. */
   playedMs: z.number(),
-  /** Whoever knows this can work out every future shape. */
-  shapeRandom: z.strictObject({ state: z.number().int() }),
   /** Each player's game after their last piece. Enough to check the next one, and to give them their game back. */
   latest: perPlayer(
     z.strictObject({

@@ -4,11 +4,10 @@ import type { Shape } from '../../shared/src/room-state';
 
 it('deals sets of seven, keeps 14 ahead, and never changes a shape already dealt', () => {
   const shapes = { startIndex: 0, queue: [] as Shape[] };
-  const random = { state: 42 };
   const seen = new Map<number, Shape>();
   for (let leading = 0; leading < 100; leading++) {
     const trailing = Math.max(0, leading - 5);
-    topUpShapes(shapes, random, { leading, trailing });
+    topUpShapes(shapes, { leading, trailing });
     expect(shapes.startIndex).toBeLessThanOrEqual(trailing);
     expect(shapes.startIndex + shapes.queue.length).toBeGreaterThan(leading + 14);
     shapes.queue.forEach((shape, i) => {

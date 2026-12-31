@@ -697,8 +697,7 @@ it('never sends private data', async () => {
   await two.next('session_payload');
   const secrets = await runInDurableObject(roomStub(roomId), (_, ctx) => {
     const { data } = ctx.storage.sql.exec<{ data: string }>('SELECT data FROM room').one();
-    const { tokenHashes, match } = JSON.parse(data);
-    return [...Object.values(tokenHashes), String(match.shapeRandom.state)] as string[];
+    return Object.values(JSON.parse(data).tokenHashes) as string[];
   });
   const sent = JSON.stringify(two.received);
   for (const secret of [...secrets, one.token]) expect(sent).not.toContain(secret);

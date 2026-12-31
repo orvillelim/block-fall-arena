@@ -2,14 +2,15 @@
 
 How the client and the server talk during a two-player match. The schemas are in `shared/src/`; if this page and the schemas disagree, the schemas are right.
 
-There are two main objects:
+There are three main objects:
 
-| Object | What it is | Who gets it |
-|---|---|---|
-| `GameRoomState` | The room both players share | Both players, the same copy |
-| `SessionPayload` | The result of one placed piece | The other player only |
+| Object | What it is | Who sends it | Who gets it |
+|---|---|---|---|
+| `GameRoomState` | The room both players share | Server | Both players, the same copy |
+| `PieceLocked` | Where one piece landed | Client | Server only |
+| `SessionPayload` | What that piece led to | Server | The other player only |
 
-Clients run their own game. The Worker owns `GameRoomState` and routes each `SessionPayload`. This happens in the room's Durable Object, which holds both connections.
+Clients run their own game, so it reacts at once. The server plays the same moves on its own boards, and only its results count. Both use the rules in `shared/src/game/`. This happens in the room's Durable Object, which holds both connections.
 
 ## Connecting
 
@@ -27,7 +28,7 @@ Messages are JSON text, up to 4,096 characters. Unknown fields are rejected.
 
 ```json
 {
-  "type": "game_room_state", "version": 1, "revision": 42,
+  "type": "game_room_state", "version": 2, "revision": 42,
   "roomId": "QKRTAB", "matchId": "m1", "status": "playing",
   "players": {
     "player1": { "name": "JollyPanda42", "score": 1200, "ready": true, "connection": "connected" },
@@ -67,27 +68,57 @@ next shape    = queue[seq + 1 - startIndex]
 
 There are always at least 14 shapes past the leading player. `startIndex` moves up as old shapes are dropped.
 
-## SessionPayload
+## PieceLocked
 
 Sent each time a piece locks, even if it cleared nothing.
 
 ```json
-{ "type": "session_payload", "matchId": "m1", "seq": 41, "ackSeq": 37, "myScore": 1200, "currentClearedLines": 2, "myBoard": "…200 characters…" }
-```
-
-The other player receives:
-
-```json
-{ "type": "session_payload", "matchId": "m1", "seq": 41, "enemyScore": 1200, "enemyClearedLines": 2, "enemyBoard": "…200 characters…" }
+{ "type": "piece_locked", "matchId": "m1", "seq": 41, "ackSeq": 37, "rotation": 1, "x": 3, "y": 17 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `seq` | Pieces the sender has locked in this match: 1, 2, 3 and so on |
-| `ackSeq` | `seq` of the newest payload received from the enemy, or 0 |
-| `myScore` / `enemyScore` | Total score |
-| `currentClearedLines` / `enemyClearedLines` | Lines cleared by this piece, 0 to 4 |
-| `myBoard` / `enemyBoard` | The sender's board after this piece. See [Boards](#boards) |
+| `seq` | Pieces the sender has locked in this match: 1, 2, 3 and so on. The server knows the shape from this |
+| `ackSeq` | `seq` of the newest payload received from the enemy, or 0. Garbage up to this one has landed with this piece |
+| `rotation` | Clockwise quarter turns, 0 to 3 |
+| `x`, `y` | Top left of the shape's box on the board. Can be negative |
+
+The server ignores an old `matchId`, and a `seq` it already has. If one is missing, it sends `resend`.
+
+### Illegal moves
+
+The server stops the match if a piece can't have locked there:
+
+| Check | The piece |
+|---|---|
+| `overlaps` | is on top of other blocks, or outside the board |
+| `floating` | doesn't rest on anything |
+| `unreachable` | can't get there from the top by moving, turning and falling |
+| `garbage_ignored` | leaves out garbage that was sent more than 10 seconds of play ago |
+| `too_fast` | is more than 10 per second on average, after the first 30 |
+
+The match becomes `failed` with `illegal_move`, and has no winner. The details are logged for a person to check. See [Checking a flagged match](deploy.md#checking-a-flagged-match).
+
+### Time limit
+
+A player who takes more than 60 seconds over one piece loses with `too_slow`. Pauses and countdowns don't count, and a pause doesn't start the time again.
+
+## SessionPayload
+
+What the other player receives for each piece. The server has worked out everything in it.
+
+```json
+{ "type": "session_payload", "matchId": "m1", "seq": 41, "enemyScore": 1200, "enemyBoard": "…200 characters…", "garbage": [3] }
+```
+
+| Field | Meaning |
+|---|---|
+| `seq` | The piece it is about |
+| `enemyScore` | Total score |
+| `enemyBoard` | The board after this piece. See [Boards](#boards) |
+| `garbage` | Garbage rows for the player who receives this: the column of the gap in each, 0 to 9 |
+
+The server keeps the payload until the receiver's `ackSeq` covers it, and sends it again after a reconnect.
 
 ### Boards
 
@@ -99,11 +130,9 @@ A board is exactly 200 characters: 20 rows of 10 squares, starting at the top le
 | `I` `O` `T` `S` `Z` `J` `L` | A block of that shape |
 | `X` | Garbage |
 
-It is the board once lines are cleared and garbage is added. Blocks that a cleared line leaves without any connection to the floor fall until they land. If they fill a row, it clears too, but isn't counted in `currentClearedLines` or the score. The falling piece isn't included. It has [its own message](#fallingpiece).
+It is the board once lines are cleared and garbage is added. Blocks that a cleared line leaves without any connection to the floor fall until they land. If they fill a row, it clears too, but gives no points and sends no garbage. The falling piece isn't included. It has [its own message](#fallingpiece).
 
 ### Garbage
-
-Each client works out its own garbage from `enemyClearedLines`. The server has no part in it.
 
 | Lines cleared with one piece | Garbage rows |
 |---|---|
@@ -112,23 +141,19 @@ Each client works out its own garbage from `enemyClearedLines`. The server has n
 | 3 | 2 |
 | 4 | 4 |
 
-- New rows wait until the player's current piece locks. Then they push in from the bottom.
-- Lines that piece clears first cancel waiting rows, using the same table. The enemy still gets the full attack.
-- Every row has one gap, in a random column. Filling it clears the row like any other.
+- New rows wait until the player's current piece locks. Then they push in from the bottom, in the order they arrived.
+- Lines that piece clears first cancel waiting rows, the newest first, using the same table. The enemy still gets the full attack.
+- Every row has one gap, in a random column that the server picks. Filling it clears the row like any other.
 - Blocks pushed off the top lose the match.
 
-### Routing
+### Losing
 
-1. The sender is known from the connection, never from the message.
-2. An old `matchId` is ignored. A `seq` already received is ignored. If one is missing, the server sends `resend`.
-3. The sender's `score` in `GameRoomState` is updated.
-4. `my…` fields become `enemy…` fields, and the payload goes to the other player only.
-5. The server keeps the payload until the receiver's `ackSeq` covers it, and sends it again after a reconnect.
+Clients don't report a loss. The server ends the match when a piece sticks out above the top, garbage pushes blocks off the top, or the next shape has no room. The other player gets the payload for the last piece first.
 
 ### What the client must do
 
-- Keep the last 50 payloads it sent.
-- On `resend { afterSeq }`, send every payload after `afterSeq` again, in order. Then repeat `topped_out` if it had been sent.
+- Keep the last 50 pieces it sent.
+- On `resend { afterSeq }`, send every piece after `afterSeq` again, in order.
 - Ignore an enemy payload whose `seq` it already has.
 
 ## FallingPiece
@@ -158,10 +183,9 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 | Client | `join { version, name, token?, ackSeq? }` | Take a seat, or take the same seat back with `token` |
 | Client | `ready` | Start, or play again |
 | Client | `connection { status }` | Say you are `disconnected` (tab hidden) or `connected` (back) |
-| Client | `topped_out { matchId, seq }` | You lost. Send it after the payload for your last piece |
 | Client | `leave` | Give up the seat. Loses the match if one is running |
 | Server | `joined { playerId, token, lastSeq, resume? }` | Which player you are. Keep `token` private. See [Keeping the seat](#keeping-the-seat) |
-| Server | `resend { afterSeq }` | Payloads after this one are missing |
+| Server | `resend { afterSeq }` | Pieces after this one are missing |
 | Server | `error { code }` | The message was refused |
 
 ### Error and close codes
@@ -195,6 +219,8 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 | `connection_error` | `finished` | A player used up their 60 seconds: `disconnected` |
 | `connection_error` | `failed` | Both are gone when the time runs out: `both_disconnected` |
 | `playing`, `connection_error` | `finished` | `topped_out` or `left` |
+| `playing` | `finished` | `too_slow` |
+| `playing`, `connection_error` | `failed` | `illegal_move` |
 | Any before `finished` | `failed` | `internal_error` or `restore_failed` |
 | `finished`, `failed` | `playing` | Both sent `ready` |
 | `finished`, `failed` | `waiting` | One wants to play again but the other has gone |
@@ -209,11 +235,11 @@ Where a player's falling piece is now, so the other player can watch it. Both di
 - Both games freeze during `connection_error`, and start again after a 3-second countdown (`startsInMs`).
 - To come back:
   1. Connect and send `join` with `token`, and with `ackSeq` if you still have the game.
-  2. Send payloads after `lastSeq` from `joined`, or restore the game from `resume`.
+  2. Send pieces after `lastSeq` from `joined`, or restore the game from `resume`.
   3. Send `connection` with `connected`. Play doesn't resume before this.
 - Outside a match, a seat is kept for 30 seconds after its connection is lost. A player who had sent `ready` still counts as ready when they come back, so the match can start at once.
 - Once the seat is free, anyone can take it, also after a match.
-- If both players top out together, the first `topped_out` to arrive loses.
+- If both players top out together, the one whose piece arrives first loses.
 
 ### Keeping the seat
 
