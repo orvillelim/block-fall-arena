@@ -45,8 +45,8 @@ export interface GameEvents {
   garbageChanged: { waiting: number };
   /** Garbage rows have pushed the board up. */
   garbageAdded: { rows: number };
-  /** The board after each locked piece, with lines cleared and garbage added. Even the losing piece. */
-  settled: { piece: Piece; seq: number; clearedLines: number; score: number; grid: Grid };
+  /** A piece has locked, lines are cleared and garbage is added. Even for the losing piece. */
+  settled: { piece: Piece; seq: number };
   /** The player has lost. */
   toppedOut: { seq: number };
 }
@@ -244,7 +244,7 @@ export class Game {
     }
     this.setGarbage([]);
     if (garbageRows > 0) this.emit('garbageAdded', { rows: garbageRows });
-    this.emit('settled', { piece, seq: this.seq, clearedLines: rows.length, score: this.currentScore, grid });
+    this.emit('settled', { piece, seq: this.seq });
     if (lost) this.topOut();
     else this.spawn();
   }

@@ -31,15 +31,12 @@ export function planPiece(board: string, shape: ShapeName): Plan {
 
 function tryOut(board: string, shape: ShapeName, actions: Action[]): Plan {
   const game = new Game({ shapeAt: () => shape, from: { board, score: 0, seq: 0 } });
-  const plan: Plan = { actions, board, score: -Infinity };
-  game.on('settled', ({ clearedLines, grid }) => {
-    plan.score = rate(clearedLines, grid);
-    plan.board = boardToText(grid);
-  });
+  let clearedLines = 0;
+  game.on('linesCleared', ({ rows }) => (clearedLines = rows.length));
   game.start();
   for (const action of actions) game.dispatch(action);
-  if (game.isLost) plan.score = -Infinity;
-  return plan;
+  const { grid } = game.board;
+  return { actions, board: boardToText(grid), score: game.isLost ? -Infinity : rate(clearedLines, grid) };
 }
 
 /** Keeps the last column free until a piece there clears several rows. */

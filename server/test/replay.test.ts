@@ -34,7 +34,8 @@ it('agrees with the client’s own game, whatever the player does', () => {
     let isOver = false;
 
     for (const id of PLAYER_IDS) {
-      games[id].on('settled', ({ piece, seq, score, grid }) => {
+      games[id].on('settled', ({ piece, seq }) => {
+        const { score, board } = games[id];
         const { rotation, x, y } = piece;
         const played = playPiece(
           match,
@@ -45,7 +46,7 @@ it('agrees with the client’s own game, whatever the player does', () => {
         );
         if (played.result !== 'accepted') throw new Error(`Refused an honest piece: ${JSON.stringify({ played, piece })}`);
         const { payload, lost } = played;
-        expect(payload).toMatchObject({ enemyBoard: boardToText(grid), enemyScore: score });
+        expect(payload).toMatchObject({ enemyBoard: boardToText(board.grid), enemyScore: score });
         scores[id] = score;
         pieces++;
         garbageRows += payload.garbage.length;

@@ -87,10 +87,8 @@ describe('blocks left without support by a cleared line', () => {
   /** Drops a flat I into columns 3 to 6. */
   function dropI(rows: readonly string[]) {
     const game = startGame('I', rows);
-    const results: { clearedLines: number; score: number }[] = [];
-    game.on('settled', ({ clearedLines, score }) => results.push({ clearedLines, score }));
     press(game, 'hardDrop');
-    return { grid: game.board.grid, result: results[0] };
+    return { grid: game.board.grid, score: game.score };
   }
 
   it.each([
@@ -119,9 +117,9 @@ describe('blocks left without support by a cleared line', () => {
   ])('%s', (_, before, after) => expect(dropI(before).grid).toEqual(gridFromText(after)));
 
   it('clears a row they fill, without a reward', () => {
-    const { grid, result } = dropI(['.T........', 'TTT....TTT', 'O.OOOOOOOO']);
+    const { grid, score } = dropI(['.T........', 'TTT....TTT', 'O.OOOOOOOO']);
     expect(grid).toEqual(emptyGrid());
-    expect(result).toEqual({ clearedLines: 1, score: 100 });
+    expect(score).toBe(100);
   });
 
   it('draws every block falling from where it was', () => {
@@ -143,8 +141,8 @@ describe('blocks left without support by a cleared line', () => {
     for (let i = 0; i < 300; i++) {
       const above = Array.from({ length: 3 }, () => `${cells(3, 0.5)}....${cells(3, 0.5)}`);
       const below = Array.from({ length: 5 }, () => `.${cells(9, 0.8)}`);
-      const { grid, result } = dropI([...above, 'TTT....TTT', ...below]);
-      if (result.clearedLines === 0) continue;
+      const { grid, score } = dropI([...above, 'TTT....TTT', ...below]);
+      if (score === 0) continue;
       cleared++;
       expect(floatingBlocks(grid)).toEqual([]);
       expect(clearLines(grid).clearedRows).toEqual([]);
