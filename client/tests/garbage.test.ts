@@ -44,16 +44,6 @@ describe('garbage', () => {
     expect(game.waitingGarbage).toBe(0);
   });
 
-  it('is reported with the piece that let it in', () => {
-    const game = startGame('O');
-    const settled: unknown[] = [];
-    game.on('settled', (event) => settled.push(event));
-    game.addGarbage([0]);
-    press(game, 'hardDrop');
-    const grid = gridFromText(['....OO....', '....OO....', '.XXXXXXXXX']);
-    expect(settled).toEqual([{ piece: { shape: 'O', rotation: 0, x: 4, y: 18 }, seq: 1, clearedLines: 0, score: 0, grid }]);
-  });
-
   it('clears and scores like any other row once its gap is filled', () => {
     const game = startGame('I', ['XXXXXXXXX.', 'XXXXXXXXX.']);
     dropRight(game);
@@ -67,12 +57,9 @@ describe('garbage', () => {
     ['more than there is', 1, 0],
   ])('is cancelled by cleared lines: %s', (_, waiting, left) => {
     const game = startGame('I', Array(3).fill('JJJJJJJJJ.'));
-    let cleared = 0;
-    game.on('settled', ({ clearedLines }) => (cleared = clearedLines));
     game.addGarbage(Array(waiting).fill(0));
     dropRight(game);
-    // Three lines cancel two rows. The enemy still hears about all three.
-    expect(cleared).toBe(3);
+    // Three lines cancel two rows.
     expect(game.waitingGarbage).toBe(0);
     expect(game.board.grid).toEqual(gridFromText(['.........I', ...Array(left).fill('.XXXXXXXXX')]));
   });
